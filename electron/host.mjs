@@ -17,7 +17,9 @@ async function writeTool() {
 }
 const methods = {
   getState: () => engine.getState(),
-  rescan: async () => { engine.scanning = null; await engine.getState(); },
+  snapshot: () => engine.snapshot(),
+  prioritize: ids => engine.prioritize(Array.isArray(ids) ? ids.map(String) : []),
+  rescan: async () => { engine.scanning = null; await engine.snapshot(); },
   check: async id => { if (!engine.running) await engine.look(id); },
   addFolder: p => engine.addFolder(String(p)),
   saveSettings: async s => { await engine.saveSettings(s); await writeTool(); },
@@ -28,6 +30,7 @@ const methods = {
   archiveUrl: id => engine.archiveUrl(id),
   repoUrl: name => engine.repoUrl(name),
   folder: id => engine.folder(id),
+  remote: async id => (await engine.getState()).projects.find(p => p.id === id)?.remote ?? '',
   stop: id => engine.stop(id),
   busy: () => engine.running > 0,
   run: (id, op, opts, job) => engine.run(id, op, opts, (text, at) => process.parentPort.postMessage({ step: [job, text, at] })),

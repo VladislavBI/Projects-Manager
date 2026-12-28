@@ -3,54 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <title>Projects Manager</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="assets/app-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="loading first">
 <section id="notice" aria-label="Notifications" hidden></section>
 <p id="sample" class="sample" hidden></p>
-<header>
-  <h1 id="headline">Projects Manager</h1>
-  <div class="bar total" id="totalbar" role="img"></div>
-  <p class="legend"><span><i class="k code"></i><b id="lgCode"></b> code and git history</span>
-    <span><i class="k air"></i><b id="lgAir"></b> can be rebuilt</span>
-    <span id="lgHeld"></span>
-    <span id="lgFreed"></span></p>
-  <div class="top">
-    <span class="root" id="root"></span>
-    <div class="tools">
-      <button data-act="changeRoot" id="changeRoot" hidden>Change folder</button>
-      <button data-act="rescan">Rescan</button>
-      <button data-act="add">Add folder</button>
-      <button data-act="settings">Settings</button>
-    </div>
+<header class="topbar">
+  <div class="brand"><img src="assets/app-icon.png" alt="" width="40" height="40"><b>Project Manager</b></div>
+  <div class="blk"><small>Work folder</small><b class="root" id="root"></b></div>
+  <div class="blk grow"><small>Space that can be rebuilt</small><b id="headline"></b>
+    <div class="bar total" id="totalbar" role="img"></div>
+    <p class="legend"><span id="lgCode"></span><span id="lgHeld"></span><span id="lgFreed"></span></p></div>
+  <div class="blk"><b id="scanned">Last scanned just now</b></div>
+  <div class="tools">
+    <button data-act="rescan"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><path d="M7 10h4l1.5 1.5H17V16H7z"/><path d="M2 13h20"/></svg>Rescan</button>
+    <span class="sep"></span>
+    <span class="zoom" id="zoom" role="group" aria-label="Zoom" hidden><button data-act="zoomOut" aria-label="Zoom out" title="Zoom out (Ctrl and minus)">−</button><button data-act="zoomReset" id="zoomLabel" title="Back to the usual size (Ctrl and 0)">80%</button><button data-act="zoomIn" aria-label="Zoom in" title="Zoom in (Ctrl and plus)">+</button></span>
+    <button data-act="changeRoot" id="changeRoot" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/></svg><span>Change folder</span></button>
+    <button data-act="add"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/><path d="M12 11v6m-3-3h6"/></svg>Add folder</button>
+    <button data-act="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.8 2.8-2.2 1.3-2.8-.7-2 3.4 2.1 2v2l-2.1 2 2 3.4 2.8-.7 2.2 1.3.8 2.2h4l.8-2.2 2.2-1.3 2.8.7 2-3.4-2.1-2v-2l2.1-2-2-3.4-2.8.7-2.2-1.3L14 3z"/><circle cx="12" cy="12.5" r="3"/></svg>Settings</button>
   </div>
-  <p id="stale" class="note" hidden></p>
 </header>
 <section class="welcome">
+  <h1>Choose the folder that holds your projects</h1>
   <p id="missingRoot" class="note ask" role="status" hidden></p>
   <p>Pick the folder where you keep your projects, for example <b>D:\Work</b>. Projects Manager finds the projects inside it and shows how much space each one takes.</p>
   <p>Choosing a folder doesn’t change or remove any project. You can pick another one later.</p>
   <button data-act="changeRoot" class="main">Choose folder</button>
 </section>
 <div class="spin" role="status"><i></i><p>Looking through your projects…</p></div>
-<main>
-  <div class="controls">
-    <div class="filters" id="filters" role="group" aria-label="Filter projects"></div>
-    <input id="search" type="search" placeholder="Find a project" aria-label="Find a project">
-  </div>
-  <div class="controls">
-    <label>Last used <select id="age"><option value="">Any time</option><option value="recent">In the last 30 days</option><option value="3">Over 3 months ago</option><option value="6">Over 6 months ago</option><option value="12">Over a year ago</option></select></label>
-    <label>Owner <select id="owner"><option value="">All</option><option value="mine">Mine</option><option value="other">Not mine</option><option value="none">No owner (no git connected)</option></select></label>
-    <label>Uncommitted changes <select id="dirty"><option value="">Any</option><option value="with">With</option><option value="without">Without</option></select></label>
-    <label>Sort <select id="sort"><option value="size">Largest first</option><option value="recent">Recently used first</option><option value="old">Longest unused first</option><option value="name">Name</option></select></label>
-    <button data-act="resetFilters" id="reset" hidden>Show all projects</button>
-  </div>
-  <label class="pick"><input type="checkbox" id="pickall"> Select all shown</label>
-  <ul id="list"></ul>
-  <div id="bulk" class="bulk" role="region" aria-label="Actions for several projects" hidden></div>
+<main class="app">
+  <aside class="side">
+    <div class="filters" id="filters" role="group" aria-label="Show projects"></div>
+    <div class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5.2 5.2"/></svg><input id="search" type="search" placeholder="Find a project" aria-label="Find a project"></div>
+    <div class="fblock">
+      <div class="fhead"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg><b id="ftitle">Filters</b></span>
+        <span><button class="link" data-act="resetFilters" id="reset" hidden>Reset</button><button class="link" data-act="toggleFilters" id="ftoggle" aria-expanded="true">Hide</button></span></div>
+      <div class="fgrid" id="fgrid">
+        <label>Last used <select id="age"><option value="">Any time</option><option value="recent">In the last 30 days</option><option value="3">Over 3 months ago</option><option value="6">Over 6 months ago</option><option value="12">Over a year ago</option></select></label>
+        <label>Sort <select id="sort"><option value="size">Largest first</option><option value="recent">Recently used first</option><option value="old">Longest unused first</option><option value="name">Name</option></select></label>
+        <label>Owner <select id="owner"><option value="">Any owner</option><option value="mine">Mine</option><option value="other">Not mine</option><option value="work">Work (no upload)</option><option value="none">No online git</option></select></label>
+        <label>Git <select id="git"><option value="">Any</option><option value="nogit">No git</option><option value="with">Uncommitted changes</option><option value="unpushed">Unpushed commits</option></select></label>
+      </div>
+    </div>
+    <label class="pick"><input type="checkbox" id="pickall"><span id="pickcount">Select all shown</span></label>
+    <div id="list" class="plist"></div>
+    <div id="bulk" class="panel" role="region" aria-label="View and actions"></div>
+  </aside>
+  <section class="pane">
+    <p id="stale" class="note info" hidden></p>
+    <div id="selsum" class="card selsum" hidden></div>
+    <div id="detail"></div>
+  </section>
 </main>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
 <div id="live" class="sr" aria-live="polite"></div>

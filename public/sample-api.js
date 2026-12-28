@@ -47,13 +47,25 @@
     rebuild: ['Running {cmd}', 'Downloading packages', 'Finishing'],
     load: ['Getting the archive', 'Checking the archive', 'Restoring files'],
   };
+  // Projects are read one after another, so the list can show how a real scan fills in. Looked-at ones come first.
+  let queue = [], done = new Set(), t0 = 0;
+  const restart = () => { queue = state.projects.map(x => x.id); done = new Set(); t0 = Date.now(); };
+  const pendingView = x => ({ id: x.id, path: x.path, pending: true, code: 0, history: 0, air: [], used: '2026-12-27', git: false, dirty: 0, changes: [], unpushed: 0, stashes: 0, remote: '', account: '', secrets: [], kept: [], orphans: [], leaked: null, linked: null, rebuild: '', work: false, foreign: false, blocked: true, packagesMissing: false, status: 'loaded' });
   window.api = {
     getState: async () => structuredClone({ ...state, projects: state.projects.map(view) }),
-    rescan: async () => { await wait(700); },
+    snapshot: async () => {
+      if (!t0) restart();
+      const ready = Math.floor((Date.now() - t0) / 400); while (done.size < ready && queue.length) done.add(queue.shift());
+      for (const x of state.projects) if (!queue.includes(x.id)) done.add(x.id);
+      return structuredClone({ ...state, pending: queue.length, projects: state.projects.map(x => done.has(x.id) ? view(x) : pendingView(x)) });
+    },
+    prioritize: async ids => { queue = [...ids.filter(id => queue.includes(id)), ...queue.filter(id => !ids.includes(id))]; },
+    rescan: async () => { await wait(300); restart(); },
     check: async id => { await wait(300); Object.assign(find(id), { dirty: 0, unpushed: 0 }); }, // as if the user had just committed and pushed
     addFolder: async path => { state.projects.push(p(path.replace(/^D:\\Work\\/i, '').replaceAll('\\', '/'), 3, [['node_modules', 60]], '2026-12-27', { git: false })); },
     openRepo: async () => 'In the real app this opens the repo on GitHub.',
     openArchive: async () => 'In the real app this opens the archive’s page on GitHub.',
+    openRemote: async () => 'In the real app this opens the project on GitHub.',
     openProject: async () => 'In the real app this opens the project’s folder in Explorer.',
     openStore: async () => 'In the real app this opens the folder in Explorer.',
     saveSettings: async s => { Object.assign(state.settings, s); },

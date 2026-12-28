@@ -1,0 +1,44 @@
+name: Release
+
+# Every push to master tests the program, builds the Windows installer and publishes it as a new release.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build the installer
+        run: npx electron-builder --win --publish never
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}-build.${{ github.run_number }}"
+          gh release create "$tag" release/*.exe \
+            --target "${{ github.sha }}" \
+            --title "Projects Manager ${version} (build ${{ github.run_number }})" \
+            --generate-notes

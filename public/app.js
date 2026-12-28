@@ -15,15 +15,33 @@ const canRebuild = p => p.packagesMissing && p.status === 'loaded' && !p.blocked
 const onDisk = p => p.status === 'unloaded' ? { code: p.place === 'git' ? p.history ?? 0 : 0, air: 0 } : { code: p.code, air: airOf(p) };
 
 let S, filter = 'all', freed = 0, order = []; // order stays put while projects change size, so results don't jump away
-const open = new Set(), busy = new Map(), notes = new Map();
-const filters = { all: ['All', () => true], unblocked: ['Unblocked', p => !p.blocked], blocked: ['Blocked', p => p.blocked], unloaded: ['Archived', p => p.status === 'unloaded'] };
+const busy = new Map(), notes = new Map();
+const filters = { all: ['All', () => true], unblocked: ['Unblocked', p => !p.pending && !p.blocked], blocked: ['Blocked', p => !p.pending && p.blocked], unloaded: ['Archived', p => p.status === 'unloaded'] };
 // "Last used" is the newest change to the project's own files. Months are calendar months.
 const before = months => { const d = new Date(); d.setMonth(d.getMonth() - months); return d.toISOString().slice(0, 10); };
 const ageOk = (p, age) => !age || (age === 'recent' ? p.used >= new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10) : p.used < before(Number(age)));
-// Only projects with git, still in their folders: for the others there is nothing to commit.
-const dirtyOk = (p, dirty) => !dirty || (p.status === 'loaded' && !!p.git && (p.dirty > 0) === (dirty === 'with'));
+// Git state. Only projects still in their folders can have uncommitted or unpushed work.
+const gitOk = (p, g) => !g || (g === 'nogit' ? !p.git : p.status === 'loaded' && !!p.git && (g === 'with' ? p.dirty > 0 : p.unpushed > 0));
 // No owner: no git at all, or a git that was never connected to an online repo.
-const ownerOk = (p, owner) => !owner || owner === (!p.remote ? 'none' : p.foreign ? 'other' : 'mine');
+const ownerOk = (p, owner) => !owner || (owner === 'work' ? !!p.work : owner === (!p.remote ? 'none' : p.foreign ? 'other' : 'mine'));
+const ICON = {
+  folder: 'M3 6h6l2 2h10v12H3z', archive: 'M4 10v9h16v-9M3 4h18v5H3z|M12 11v6m-3-3 3 3 3-3', restore: 'M4 10v9h16v-9M3 4h18v5H3z|M12 17v-6m-3 3 3-3 3 3',
+  clean: 'm5 17 8-8 6 6-7 7H7z|m13 9 4-5 5 5-4 5m-7-1 6 6M4 4v5m-2.5-2.5h5m4-4v3m-1.5-1.5h3', refresh: 'M20 6v5h-5M4 18v-5h5M5 9a7.5 7.5 0 0 1 12-4l3 6M19 15A7.5 7.5 0 0 1 7 19l-3-6',
+  warn: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z|M12 7.5v5m0 3h.01', check: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z|m8 12.5 3 3 5-6', clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z|M12 7v5l3 2',
+  cancel: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z|m9 9 6 6m0-6-6 6', external: 'M14 4h6v6m0-6-9 9|M11 5H4v15h15v-7', chevron: 'M9 5l7 7-7 7',
+  open: 'M3 19V6h6l2 2h8v3|M3 19h16l3-8H6z', lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z|M8 11V8a4 4 0 0 1 8 0v3', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6m4-6v6',
+  git: 'M8 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M8 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M20 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M6 7v10M18 10c0 5-8 3-12 7',
+  settings: 'm10 3-.8 2.8-2.2 1.3-2.8-.7-2 3.4 2.1 2v2l-2.1 2 2 3.4 2.8-.7 2.2 1.3.8 2.2h4l.8-2.2 2.2-1.3 2.8.7 2-3.4-2.1-2v-2l2.1-2-2-3.4-2.8.7-2.2-1.3L14 3z|M15 12.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  shield: 'M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z|M9.5 11h5v4h-5z|M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11',
+  github: 'M9 19c-4 1.3-4-2-6-2.5m12 4.5v-3.2a2.8 2.8 0 0 0-.8-2.2c2.7-.3 5.5-1.3 5.5-6a4.7 4.7 0 0 0-1.3-3.2 4.4 4.4 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.3 2.8 5.3 3.1 5.3 3.1a4.4 4.4 0 0 0-.1 3.2A4.7 4.7 0 0 0 3.9 9.5c0 4.6 2.8 5.7 5.5 6a2.8 2.8 0 0 0-.8 2.2V21',
+  pc: 'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 14h18M7 17h.1', gitempty: 'M3 6h6l2 2h10v12H3z|M7 14h10',
+};
+const ic = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n].split('|').map(d => `<path d="${d}"/>`).join('')}</svg>`;
+const wayIcon = { git: 'gitempty', github: 'archive', local: 'pc', clean: 'clean', delete: 'trash' };
+const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
+let listLimit = 40, lastKey = '', poll = 0, sentKey = '', more = null;
+let cur = null, view = store('pm.view') === 'folder' ? 'folder' : 'list', scannedAt = Date.now();
+const unfolded = new Set(), groupIds = new Map(); // unfolded tree folders, and the project ids each folder row stands for
 const ago = d => { const n = Math.floor((Date.now() - new Date(d + 'T00:00')) / 864e5); return n < 1 ? 'today' : n < 2 ? 'yesterday' : n < 60 ? `${n} days ago` : n < 730 ? `${Math.floor(n / 30.44)} months ago` : `${Math.floor(n / 365.25)} years ago`; };
 const sel = new Set();
 let batch = null; // { total, done, failed, freed } while and after several projects are processed
@@ -56,15 +74,10 @@ function fade(there, el, close) {
 }
 function fadeNote(id) {
   const n = notes.get(id); if (!n || n.bad) return;
-  fade(() => notes.get(id) === n, () => $(`#list [data-act="dismiss"][data-id="${CSS.escape(id)}"]`)?.closest('.note'), () => keepPlace(() => { notes.delete(id); render(); }));
+  fade(() => notes.get(id) === n, () => $(`#detail [data-act="dismiss"][data-id="${CSS.escape(id)}"]`)?.closest('.note'), () => keepPlace(() => { notes.delete(id); render(); }));
 }
 /** Runs a change of the list without moving the rows the user is looking at. */
-function keepPlace(change) {
-  const box = [...document.querySelectorAll('#list [data-act="sel"]')].find(x => x.getBoundingClientRect().top >= 0), y = box?.getBoundingClientRect().top;
-  change();
-  const now = box && $(`#list [data-act="sel"][data-id="${CSS.escape(box.dataset.id)}"]`);
-  if (now && scrollY) scrollBy(0, now.getBoundingClientRect().top - y);
-}
+function keepPlace(change) { change(); } // render() keeps the scroll position of the list and of the project page
 let noticeHtml = '';
 function renderNotice() {
   const all = alerts(), bad = all.filter(a => !a.ok), many = bad.length > 1;
@@ -89,13 +102,20 @@ const tips = {
   rebuild: 'Downloads and installs the packages this project needs, using its usual command.',
 };
 async function refresh() {
-  S = await api.getState();
+  const was = S?.pending;
+  S = await (api.snapshot ?? api.getState)();
   $('#changeRoot').hidden = !api.changeRoot;
-  $('#changeRoot').textContent = S.root ? 'Change folder' : 'Choose folder';
-  if (order.length !== S.projects.length) resort(); render(); }
+  if (was && !S.pending) scannedAt = Date.now();
+  clearTimeout(poll); if (S.pending) poll = setTimeout(guard(refresh), 700);
+  if (order.length !== S.projects.length || (was && !S.pending)) resort(); render(); }
 
 // Ids are folder paths with slashes and spaces, so they must be quoted. Focus never moves the page.
-function focusRow(act, id) { const el = $(`#list [data-act="${act}"][data-id="${CSS.escape(id)}"]`); el?.focus({ preventScroll: true }); return !!el; }
+function focusRow(act, id) { const el = $(`:is(#list, #detail) [data-act="${act}"][data-id="${CSS.escape(id)}"]`); el?.focus({ preventScroll: true }); return !!el; }
+const dirOf = p => p.path.split('/').slice(0, -1).join('/');
+const sizeOf = p => { const d = onDisk(p); return d.code + d.air; };
+const scannedText = () => S?.pending ? `Reading projects: ${S.projects.length - S.pending} of ${S.projects.length}` : (() => { const m = Math.floor((Date.now() - scannedAt) / 6e4); return m < 1 ? 'Last scanned just now' : m < 60 ? `Last scanned ${plural(m, 'minute')} ago` : `Last scanned ${plural(Math.floor(m / 60), 'hour')} ago`; })();
+const subOf = p => p.status === 'unloaded' ? (p.place === 'git' ? `Emptied ${date(p.when)}` : `Archived ${date(p.when)}${p.place === 'github' ? ' to GitHub' : ''}`) : `Last used ${ago(p.used)}`;
+
 function render() {
   renderNotice();
   const t = S.projects.map(onDisk).reduce((a, b) => ({ code: a.code + b.code, air: a.air + b.air }), { code: 0, air: 0 });
@@ -103,67 +123,148 @@ function render() {
   $('#sample').hidden = !S.sample;
   $('#sample').textContent = 'Preview with sample data. Buttons only simulate what will happen, and no files are touched.';
   $('#root').textContent = S.root ?? '';
+  $('#scanned').textContent = scannedText();
   document.body.classList.toggle('empty-start', !S.root);
-  if (!S.root) { $('#headline').textContent = 'Choose the folder that holds your projects'; $('#missingRoot').hidden = !S.missingRoot; $('#missingRoot').textContent = S.missingRoot ? `The folder ${S.missingRoot} can’t be found. If it is on another drive, connect it and restart the program, or choose the folder again.` : ''; return; }
-  $('#headline').textContent = t.air ? `${mb(t.air)} of ${mb(sum)} can be rebuilt any time` : `${mb(sum)} in use, no rebuildable files left`;
-  $('#totalbar').innerHTML = `<i class="code" style="width:${t.code / (sum + freed) * 100}%"></i><i class="air" style="width:${t.air / (sum + freed) * 100}%"></i>`;
+  if (!S.root) { $('#missingRoot').hidden = !S.missingRoot; $('#missingRoot').textContent = S.missingRoot ? `The folder ${S.missingRoot} can’t be found. If it is on another drive, connect it and restart the program, or choose the folder again.` : ''; return; }
+  $('#headline').textContent = `${mb(t.air)} of ${mb(sum)}${S.pending ? ' so far' : ''}`;
+  $('#totalbar').innerHTML = `<i class="air" style="width:${sum ? t.air / (sum + freed) * 100 : 0}%"></i>`;
   $('#totalbar').setAttribute('aria-label', `${mb(t.code)} code, ${mb(t.air)} rebuildable`);
-  $('#lgCode').textContent = mb(t.code); $('#lgAir').textContent = mb(t.air);
+  $('#lgCode').innerHTML = `<b>${mb(t.code)}</b> code and git history`;
   const held = S.projects.filter(p => p.blocked).reduce((s, p) => s + onDisk(p).air, 0);
-  $('#lgHeld').innerHTML = held ? `<b>${mb(held)}</b> of that is in blocked projects` : '';
+  $('#lgHeld').innerHTML = held ? `<b>${mb(held)}</b> in blocked projects` : '';
   $('#lgFreed').innerHTML = freed ? `<b>${mb(freed)}</b> freed just now` : '';
-  const age = $('#age').value, owner = $('#owner').value, dirty = $('#dirty').value, base = S.projects.filter(p => ageOk(p, age) && ownerOk(p, owner) && dirtyOk(p, dirty));
+  const age = $('#age').value, owner = $('#owner').value, git = $('#git').value, base = S.projects.filter(p => p.pending ? !(age || owner || git) : ageOk(p, age) && ownerOk(p, owner) && gitOk(p, git));
+  // Each option says how many projects it would show.
+  const counters = { age: v => S.projects.filter(p => !p.pending && ageOk(p, v)).length, owner: v => S.projects.filter(p => !p.pending && ownerOk(p, v)).length, git: v => S.projects.filter(p => !p.pending && gitOk(p, v)).length };
+  for (const id in counters) for (const o of $('#' + id).options) if (o.value) o.textContent = `${o.dataset.t ??= o.textContent} (${counters[id](o.value)})`;
+  const nf = [age, owner, git].filter(Boolean).length;
+  $('#ftitle').textContent = nf ? `Filters · ${nf}` : 'Filters';
   const old = S.projects.filter(p => p.status === 'loaded' && ageOk(p, '6'));
   $('#stale').hidden = !old.length || age === '6';
-  $('#stale').innerHTML = `<span><b>${plural(old.length, 'project')}</b> still in ${old.length === 1 ? "its folder" : "their folders"}, but not used for over 6 months. Space taken: <b>${mb(old.reduce((s, p) => s + p.code + airOf(p), 0))}</b></span><button data-act="showStale">Show them</button>`;
+  $('#stale').innerHTML = `${ic('clock')}<span><b>${plural(old.length, 'project')}</b> still in ${old.length === 1 ? 'its folder' : 'their folders'}, but not used for over 6 months. Space taken: <b>${mb(old.reduce((s, p) => s + p.code + airOf(p), 0))}</b></span><button data-act="showStale">Show them</button>`;
   $('#filters').innerHTML = Object.entries(filters).map(([k, [label, f]]) => `<button data-filter="${k}" aria-pressed="${k === filter}">${label} ${base.filter(f).length}</button>`).join('');
-  const q = $('#search').value.toLowerCase(), size = p => onDisk(p).code + onDisk(p).air;
-  const max = Math.max(1, ...S.projects.map(size));
+  const q = $('#search').value.toLowerCase();
   const shown = base.filter(filters[filter][1]).filter(p => p.path.toLowerCase().includes(q)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  $('#reset').hidden = !(q || age || owner || dirty || filter !== 'all');
+  $('#reset').hidden = !(q || nf || filter !== 'all');
   shownIds = shown.map(p => p.id);
-  const a = document.activeElement, key = a?.dataset?.act && a.dataset.id ? [a.dataset.act, a.dataset.id] : null;
-  $('#list').innerHTML = shown.map(p => row(p, max)).join('') || `<li class="empty">${q || age || owner || dirty ? 'No project matches these filters.' : filter === 'unblocked' ? 'Every project is blocked.' : filter === 'unloaded' ? 'Nothing is archived yet.' : filter === 'blocked' ? 'No project is blocked.' : 'No projects found.'}</li>`;
-  renderBulk();
+  const key0 = [filter, q, age, owner, git, $('#sort').value, view].join('|'); if (key0 !== lastKey) { listLimit = 40; lastKey = key0; }
+  if (!cur || !S.projects.some(p => p.id === cur)) cur = shownIds[0] ?? S.projects[0]?.id ?? null;
+  const a = document.activeElement, key = a?.dataset?.act && a.dataset.id ? [a.dataset.act, a.dataset.id] : null, ls = $('#list').scrollTop;
+  $('#list').innerHTML = listHtml(shown, q) || `<div class="empty">${q || nf ? 'No project matches these filters.' : filter === 'unblocked' ? 'Every project is blocked.' : filter === 'unloaded' ? 'Nothing is archived yet.' : filter === 'blocked' ? 'No project is blocked.' : 'No projects found.'}</div>`;
+  $('#list').scrollTop = ls;
+  for (const g of document.querySelectorAll('#list [data-act="selGroup"]')) { const ids = groupIds.get(g.dataset.key), on = ids.filter(id => sel.has(id)).length; g.checked = on === ids.length; g.indeterminate = on > 0 && on < ids.length; }
+  $('#pickcount').textContent = `${plural(shown.length, 'project')}`;
+  $('#detail').innerHTML = detailHtml(S.projects.find(p => p.id === cur));
+  renderSelection(); renderBulk(); watchMore(); wantRead();
   if (key) focusRow(key[0], key[1]);
 }
+/** What the ticked projects take, and how much of it could be freed. */
+function renderSelection() {
+  const k = picked(), ps = k.all.filter(p => p.status === 'loaded'), box = $('#selsum');
+  box.hidden = !ps.length; if (!ps.length) return;
+  const disk = ps.reduce((s, p) => s + p.code + airOf(p), 0), air = ps.reduce((s, p) => s + airOf(p), 0);
+  // The most each project can give back with a way that keeps it restorable (everything but delete).
+  const most = ps.filter(p => !p.blocked).reduce((s, p) => s + Math.max(0, ...choices(p).filter(c => !c.why && c.op !== 'delete').map(c => c.frees)), 0);
+  const blocked = ps.filter(p => p.blocked).length, waiting = S.projects.filter(p => p.pending && sel.has(p.id)).length;
+  box.innerHTML = `<h2>${ic('check')}${plural(k.all.length, 'project')} selected</h2>
+    <div class="bar thick" role="img" aria-label="${mb(air)} of ${mb(disk)} can be rebuilt"><i class="code" style="width:${disk ? (disk - air) / disk * 100 : 100}%"></i><i class="air" style="width:${disk ? air / disk * 100 : 0}%"></i></div>
+    <div class="sfig"><div><b>${mb(disk)}</b><span>on disk now</span></div><div><b>${mb(air)}</b><span>can be rebuilt, your code stays</span></div><div><b>${mb(most)}</b><span>at most, if you archive them or empty their folders</span></div></div>
+    ${blocked ? `<p class="dim" style="margin:0">${plural(blocked, 'blocked project')} ${blocked === 1 ? 'is' : 'are'} counted in the first two figures, but not in the last one.</p>` : ''}`;
+}
+/** The list shows 40 projects at a time and adds more when the end comes into view. */
+function watchMore() {
+  more?.disconnect(); more = null; const m = $('#more'); if (!m) return;
+  more = new IntersectionObserver(es => { if (es[0].isIntersecting) { listLimit += 40; render(); } }, { root: $('#list') }); more.observe(m);
+}
+/** Clicking a folder reads everything inside it first, even the projects not on screen. */
+function readFirst(ids = []) {
+  const pend = ids.filter(id => pendingId(id)); if (!pend.length || !api.prioritize) return;
+  sentKey = ''; Promise.resolve(api.prioritize(pend)).catch(() => {});
+}
+/** While projects are still being read, the ones on screen are read first. */
+function wantRead() {
+  if (!S?.pending || !api.prioritize) return;
+  const box = $('#list').getBoundingClientRect(), pend = new Set(S.projects.filter(p => p.pending).map(p => p.id));
+  const ids = [cur, ...[...document.querySelectorAll('#list [data-pending]')].filter(r => { const b = r.getBoundingClientRect(); return b.bottom > box.top && b.top < box.bottom; }).map(r => r.dataset.pending)].filter(id => pend.has(id));
+  const k = ids.join('|'); if (!k || k === sentKey) return; sentKey = k; Promise.resolve(api.prioritize(ids)).catch(() => {});
+}
+$('#list').addEventListener('scroll', () => { clearTimeout(wantRead.t); wantRead.t = setTimeout(wantRead, 150); });
 
-function row(p, max) {
-  const b = busy.get(p.id), n = notes.get(p.id), gone = p.status === 'unloaded', air = airOf(p);
-  const btn = (act, label, cls = '') => `<button class="${cls}" data-act="${act}" data-id="${p.id}"${tips[act] ? ` data-tip="${tips[act]}" aria-description="${tips[act]}"` : ''}>${label}</button>`;
-  const tags = [
-    p.work && !gone && '<span class="tag work">No GitHub upload</span>',
-    !p.git && '<span class="tag plain">No git</span>',
-    !gone && p.dirty && '<span class="tag ask">Uncommitted changes</span>',
-    p.foreign && '<span class="tag plain">Not your git</span>',
-    p.blocked && '<span class="tag plain">Blocked</span>',
-    p.error && `<div class="meta">${esc(p.error)}</div>`,
-  ].filter(Boolean).join('');
-  const meta = gone ? p.place === 'git' ? `Emptied ${date(p.when)}, comes back from ${esc(p.from ?? 'its git history')}` : `Archived ${date(p.when)} ${p.place === 'github' ? 'to GitHub, in ' + esc(p.repo) + ` <button class="link" data-act="openArchive" data-id="${p.id}">View on GitHub</button>` : 'on this PC'}`
-    : [`<span title="${date(p.used)}">Last used ${ago(p.used)}</span>`, ...unsaved(p), p.git && !p.remote && 'not backed up online', p.linked && `its folder can’t be emptied because it shares git data with ${esc(nameOf({ path: p.linked }))}`].filter(Boolean).join(', ');
-  const acts = b ? (b.waiting ? btn('cancel', 'Cancel') : b.op === 'rebuild' ? btn('stop', 'Stop') : '') : p.blocked ? btn('unblock', 'Unblock') : [
-    btn('block', 'Block'),
-    canRebuild(p) && !n?.cmd ? btn('rebuild', 'Rebuild packages') : '',
-    gone ? btn('load', 'Restore', 'main') : choices(p).some(c => !c.why) ? btn('free', 'Free up space') : ''].join('');
-  return `<li class="row ${gone || p.blocked ? 'gone' : ''}"><div class="grid">
-    <input type="checkbox" data-act="sel" data-id="${p.id}" aria-label="Select ${esc(nameOf(p))}" ${sel.has(p.id) ? 'checked' : ''} ${b ? 'disabled' : ''}>
-    <div><button class="name" data-act="toggle" data-id="${p.id}" aria-expanded="${open.has(p.id)}">${esc(nameOf(p))}</button>
-      <div class="path">${esc(p.path)} <button class="link" data-act="openProject" data-id="${p.id}" aria-label="Open ${esc(nameOf(p))} in Explorer">Open in Explorer</button></div><div>${tags}</div><div class="meta">${meta}</div></div>
-    <div>${gone ? `<div class="size">${p.place === 'git' ? `${mb(p.history ?? 0)} git history` : mb(p.archive) + ' archive'}</div>` : `<div class="size">${mb(p.code + air)}</div>
-      <div class="bar" title="${mb(p.code)} code, ${mb(air)} rebuildable"><i class="code" style="width:max(2px,${p.code / max * 100}%)"></i><i class="air" style="width:${air / max * 100}%"></i></div>`}</div>
-    <div class="acts">${acts}</div></div>
-    ${b && !b.waiting ? `<div class="meta" style="margin-top:10px">${esc(b.step)}…</div><div class="prog"><i style="width:${b.at * 100}%"></i></div>` : b ? `<div class="meta" style="margin-top:10px">${esc(b.step)}</div>` : ''}
-    ${n ? `<div class="note ${n.bad ? 'bad' : ''}"><span>${esc(n.text)} ${n.cmd ? `<code>${esc(n.cmd)}</code>` : ''}</span>${n.cmd && canRebuild(p) && !b ? btn('rebuild', 'Rebuild packages', 'main') : ''}${n.cmd ? btn('copy', 'Copy command') : ''}${n.retry ? btn('retry', 'Try again') : ''}${btn('dismiss', 'Dismiss')}${n.log ? `<details><summary>Show what the command said</summary><pre>${esc(n.log)}</pre></details>` : ''}</div>` : ''}
-    ${open.has(p.id) ? detail(p, btn) : ''}</li>`;
+function projectRow(p, pad, withDir) {
+  const gone = p.status === 'unloaded', b = busy.get(p.id), id = esc(p.id);
+  return `<div class="prow ${gone || p.blocked ? 'gone' : ''} ${cur === p.id ? 'cur' : ''}" style="padding-left:${pad}px" ${p.pending ? `data-pending="${id}"` : ''}>
+    <input type="checkbox" data-act="sel" data-id="${id}" aria-label="Select ${esc(nameOf(p))}" ${sel.has(p.id) ? 'checked' : ''} ${b || p.pending ? 'disabled' : ''}>
+    <button class="pbtn" data-act="show" data-id="${id}" aria-current="${cur === p.id}">${ic(gone ? 'archive' : 'folder', 'pico')}
+      <span class="ptxt"><span class="pname"><b>${esc(nameOf(p))}</b>${!gone && p.dirty ? `<svg class="ic pwarn" viewBox="0 0 24 24" role="img" aria-label="Uncommitted changes">${ICON.warn.split('|').map(d => `<path d="${d}"/>`).join('')}</svg>` : ''}${p.blocked ? `<svg class="ic plock" viewBox="0 0 24 24" role="img" aria-label="Blocked">${ICON.lock.split('|').map(d => `<path d="${d}"/>`).join('')}</svg>` : ''}</span>
+      <span class="pmeta">${p.pending ? 'Reading…' : b ? esc(b.step) : `${withDir && dirOf(p) ? esc(dirOf(p)) + ' · ' : ''}${esc(subOf(p))}`}</span></span>
+      <span class="psize">${p.pending ? '…' : gone ? (p.place === 'git' ? `${mb(p.history ?? 0)} git` : `${mb(p.archive)} archive`) : mb(sizeOf(p))}</span></button></div>`;
+}
+/** The list on the left: one flat list, or folders inside folders. A folder that holds only one folder is joined with it: clients/acme/. */
+function listHtml(shown, q) {
+  groupIds.clear();
+  if (view === 'list') return shown.slice(0, listLimit).map(p => projectRow(p, 10, true)).join('') + (shown.length > listLimit ? `<div class="empty" id="more">Showing ${listLimit} of ${shown.length}. More appear as you scroll.</div>` : '');
+  const root = { kids: new Map(), projs: [] };
+  for (const p of shown) { let n = root; for (const part of dirOf(p).split('/').filter(Boolean)) { if (!n.kids.has(part)) n.kids.set(part, { name: part, kids: new Map(), projs: [] }); n = n.kids.get(part); } n.projs.push(p); }
+  const under = n => [...n.projs, ...[...n.kids.values()].flatMap(under)];
+  let html = root.projs.map(p => projectRow(p, 10)).join('');
+  const walk = (n, depth, base) => {
+    let label = n.name, path = base ? `${base}/${n.name}` : n.name;
+    while (!n.projs.length && n.kids.size === 1) { n = [...n.kids.values()][0]; label += '/' + n.name; path += '/' + n.name; }
+    const all = under(n), open = q || unfolded.has(path), pad = 10 + depth * 18, wait = all.filter(p => p.pending).length;
+    groupIds.set(path, all.map(p => p.id));
+    html += `<div class="ghead" style="padding-left:${pad}px"><input type="checkbox" data-act="selGroup" data-key="${esc(path)}" aria-label="Select all in ${esc(label)}" ${wait ? `disabled title="Still reading ${plural(wait, 'project')} in this folder"` : ''}>
+      <button class="gbtn" data-act="fold" data-key="${esc(path)}" aria-expanded="${!!open}">${ic('chevron', 'chev')}${ic('folder', 'pico')}<b>${esc(label)}/</b><span class="gn">${plural(all.length, 'project')}${wait ? ` · reading ${wait}` : ''}</span></button>
+      <span class="psize" ${wait ? `title="Still reading ${plural(wait, 'project')} in this folder"` : ''}>${wait ? '…' : mb(all.reduce((s, p) => s + sizeOf(p), 0))}</span></div>`;
+    if (open) { html += n.projs.map(p => projectRow(p, pad + 22)).join(''); for (const k of n.kids.values()) walk(k, depth + 1, path); }
+  };
+  for (const k of root.kids.values()) walk(k, 0, '');
+  return html;
 }
 
-function detail(p, btn) {
+function detailHtml(p) {
+  if (!p) return `<div class="card empty">Select a project to see what takes its space.</div>`;
+  if (p.pending) return `<div class="dhead">${ic('folder', 'bigic')}<div><h2 class="dname">${esc(nameOf(p))}</h2><div class="dpath">${esc(S.root)}\\${esc(p.path.replaceAll('/', '\\'))}</div></div></div><div class="card"><div class="srow"><b>Reading this project…</b></div><p class="dim" style="margin:0">Its size, git state and rebuildable files appear in a moment. It is read first, because you are looking at it.</p></div>`;
+  const b = busy.get(p.id), n = notes.get(p.id), gone = p.status === 'unloaded', air = airOf(p), size = p.code + air;
+  const btn = (act, label, cls = '', icon = '', more = '') => `<button class="${cls}" data-act="${act}" data-id="${esc(p.id)}"${tips[act] ? ` data-tip="${tips[act]}" aria-description="${tips[act]}"` : ''} ${more}>${icon ? ic(icon) : ''}${label}</button>`;
+  const chip = (cls, icon, text) => `<span class="chip t ${cls}">${ic(icon, '')}${text}</span>`;
+  const warnings = gone ? [] : unsaved(p);
+  const chips = [
+    `<span class="chip">${ic('clock')}${esc(gone ? subOf(p) : `Last used ${ago(p.used)}`)}</span>`,
+    ...warnings.map(w => chip('ask', 'warn', esc(w))),
+    p.work && !gone && chip('work', 'shield', 'No GitHub upload'), !p.git && chip('plain', 'git', 'No git'), p.foreign && chip('plain', 'git', 'Not your git'), p.blocked && chip('plain', 'lock', 'Blocked'),
+    p.error && chip('ask', 'warn', esc(p.error)),
+  ].filter(Boolean).join('');
+  const head = `<div class="dhead">${ic('folder', 'bigic')}<div><h2 class="dname">${esc(nameOf(p))}</h2><div class="dpath">${esc(S.root)}\\${esc(p.path.replaceAll('/', '\\'))}</div></div></div><div class="chips">${chips}</div>`;
+  const cs = gone ? [] : choices(p), canFree = !p.blocked && cs.some(c => !c.why), freed = cs.find(c => c.best)?.frees ?? air;
+  const archiveOp = ['github', 'local'].find(op => !cs.find(c => c.op === op)?.why);
+  const acts = b ? (b.waiting ? btn('cancel', 'Cancel') : b.op === 'rebuild' ? btn('stop', 'Stop') : '')
+    : gone ? (p.blocked ? '<span class="chip">Unblock it to restore it.</span>' : btn('load', 'Restore', 'main big', 'restore'))
+    : p.blocked ? `<span class="chip">${ic('lock')}Blocked. Unblock it before you change it.</span>`
+    : [canRebuild(p) && !n?.cmd ? btn('rebuild', 'Rebuild packages', 'big', 'refresh') : '',
+      canFree ? btn('free', `Review and free up ${mb(freed)}`, 'main big', 'clean') : '',
+      canFree && archiveOp ? btn('archive', 'Archive project', 'big', 'archive', p.dirty ? 'disabled' : '') : '',
+      canFree && archiveOp && p.dirty ? `<span class="chip t ask">${ic('warn')}Review uncommitted changes before archiving</span>` : ''].join('');
+  const progress = b && !b.waiting ? `<div class="meta">${esc(b.step)}…</div><div class="prog"><i style="width:${b.at * 100}%"></i></div>` : b ? `<div class="meta">${esc(b.step)}</div>` : '';
+  const note = n ? `<div class="note ${n.bad ? 'bad' : ''}"><span>${esc(n.text)} ${n.cmd ? `<code>${esc(n.cmd)}</code>` : ''}</span>${n.cmd && canRebuild(p) && !b ? btn('rebuild', 'Rebuild packages', 'main') : ''}${n.cmd ? btn('copy', 'Copy command') : ''}${n.retry ? btn('retry', 'Try again') : ''}${btn('dismiss', 'Dismiss')}${n.log ? `<details><summary>Show what the command said</summary><pre>${esc(n.log)}</pre></details>` : ''}</div>` : '';
   const ul = a => `<ul>${a.map(x => `<li>${x}</li>`).join('')}</ul>`;
-  return `<div class="detail">
-    <div><h3>Can be rebuilt</h3>${p.status === 'unloaded' ? 'Removed when archived' : p.air.length ? ul(groups(p)) : 'Nothing left to remove'}${p.status === 'loaded' && p.orphans?.length ? `<p class="dim">Not counted: ${p.orphans.map(([f, m]) => `${esc(f)} (${mb(m)})`).join(', ')}. There is no package.json next to it, so it could not be installed again.</p>` : ''}</div>
-    <div><h3>Settings and key files</h3>${p.secrets.length ? ul(few(p.secrets).map(esc)) : 'None found'}</div>
-    <div><h3>Git remote</h3>${p.git ? esc(p.remote || 'None') : 'Not a git project'} ${p.foreign ? btn('mine', 'Add to my git accounts') : ''}</div>
-    <div><h3>Options</h3>${p.linked ? `Its folder can’t be emptied, because it shares its git data with ${esc(p.linked)}.` : p.status === 'unloaded' ? p.blocked ? 'Unblock it to restore it.' : 'You can also double-click restore.cmd in its folder.' : `${btn('work', p.work ? 'Allow upload to my GitHub' : 'Never upload to my GitHub')}`}</div></div>`;
+  const card = gone
+    ? `<div class="card"><div class="srow"><b>${p.place === 'git' ? `${mb(p.history ?? 0)} git history` : `${mb(p.archive)} archive`}</b><span>${esc(subOf(p))}</span></div><p class="dim" style="margin:0">${p.place === 'git' ? `It comes back from ${esc(p.from ?? 'its git history')}, with no download.` : p.place === 'github' ? `Stored on GitHub, in ${esc(p.repo)}.` : 'Stored on this PC.'} ${p.blocked ? 'Unblock it to restore it.' : 'You can also double-click restore.cmd in its folder.'}</p></div>`
+    : `<div class="card"><div class="srow"><b>${mb(size)} on disk</b><span>${mb(air)} can be rebuilt</span></div>
+      <div class="bar thick" role="img" aria-label="${mb(p.code)} code, ${mb(air)} rebuildable"><i class="code" style="width:max(4px,${size ? p.code / size * 100 : 100}%)"></i><i class="air" style="width:${size ? air / size * 100 : 0}%"></i></div>
+      <div class="leg2"><span><i class="k code"></i><b>${mb(p.code)}</b> code and git history</span><span><i class="k air"></i><b>${mb(air)}</b> can be rebuilt</span></div></div>`;
+  const cols = gone ? '' : `<div class="card cols">
+    <div><h3>${ic('check')}Can be rebuilt</h3>${p.air.length ? ul(groups(p)) : 'Nothing left to remove'}${p.orphans?.length ? `<p class="dim">Not counted: ${p.orphans.map(([f, m]) => `${esc(f)} (${mb(m)})`).join(', ')}. There is no package.json next to it, so it could not be installed again.</p>` : ''}</div>
+    <div><h3>${ic('git')}Git</h3>${p.git ? `<div>${esc(unsaved(p).join(', ') || 'Everything is saved in git')}</div><div class="dim">${esc(p.remote || 'No online copy')}</div>${p.foreign ? `<p>${btn('mine', 'Add to my git accounts')}</p>` : ''}` : 'Not a git project'}</div>
+    <div><h3>${ic('settings')}Settings and key files</h3>${p.secrets.length ? ul(few(p.secrets).map(esc)) : 'None found'}</div></div>`;
+  const row = (icon, title, text, button) => `<div class="arow"><div>${ic(icon, 'lead')}<div><b>${title}</b><div class="dim">${text}</div></div></div>${button}</div>`;
+  const rows = [
+    row('open', 'Open the folder in Explorer', 'Look at the files before you free any space.', btn('openProject', 'Show in Explorer', '', 'external')),
+    /^github\.com\//i.test(p.remote) && !gone ? row('github', 'View the repository on GitHub', esc(p.remote), btn('openRemote', 'View on GitHub', '', 'external')) : '',
+    gone && p.place === 'github' ? row('github', 'View the archive on GitHub', `In ${esc(p.repo)}, under Releases`, btn('openArchive', 'View on GitHub', '', 'external')) : '',
+    !b ? row('shield', p.blocked ? 'This project is blocked' : 'Block this project', 'A blocked project can’t be changed, archived or restored.', btn(p.blocked ? 'unblock' : 'block', p.blocked ? 'Unblock' : 'Block', '', 'lock')) : '',
+    !gone && !b ? row('github', 'Upload to my GitHub', (p.work ? 'Turned off: this project is never uploaded. ' : 'Allowed when you archive to GitHub. ') + (p.linked ? `Its folder can’t be emptied, because it shares its git data with ${esc(p.linked)}.` : ''), btn('work', p.work ? 'Allow upload to my GitHub' : 'Never upload to my GitHub')) : '',
+  ].join('');
+  return `${head}${card}<div class="actions">${acts}</div>${progress}${note}${cols}<div class="rows">${rows}</div>`;
 }
 
 function dialog(html, onSubmit, setup) {
@@ -174,7 +275,7 @@ function dialog(html, onSubmit, setup) {
   f.querySelector('[data-close]').onclick = () => d.close();
   setup?.(f); d.showModal();
 }
-const foot = label => `<div class="foot"><button type="button" data-close>Cancel</button><button class="main" type="submit">${label}</button></div>`;
+const foot = (label, icon = 'check') => `<div class="foot"><button type="button" data-close>${ic('cancel')}Cancel</button><button class="main" type="submit">${ic(icon)}<span>${label}</span></button></div>`;
 
 function repoFields() {
   const saved = S.settings.repo, usable = S.repos.some(r => r.name === saved) && saved,
@@ -260,9 +361,9 @@ function effects(p, op) {
 
 function freeDialog(p, chosen) {
   const list = choices(p), leaked = p.leaked;
-  dialog(`<h2 id="dlgTitle">Free up space: ${esc(nameOf(p))}</h2>
+  dialog(`<h2 id="dlgTitle">${ic('clean')}Free up space: ${esc(nameOf(p))}</h2>
     <div class="ways" role="radiogroup" aria-label="How to free space">${list.map(c => `<label class="way ${c.why ? 'off' : ''}">
-      <input type="radio" name="op" value="${c.op}" ${c.why ? 'disabled' : ''} ${(chosen ? c.op === chosen : c.best && !ownChoice(p)) && !c.why ? 'checked' : ''}>
+      <input type="radio" name="op" value="${c.op}" ${c.why ? 'disabled' : ''} ${(chosen ? c.op === chosen : c.best && !ownChoice(p)) && !c.why ? 'checked' : ''}>${ic(wayIcon[c.op])}
       <span><b>${c.label}</b>${c.best ? ' <span class="tag best">Suggested</span>' : ''}<br><span class="dim">${esc(c.why ? 'Not available. ' + c.why : c.text)}</span></span>
       ${c.why ? '' : `<span class="size">${c.about ? 'about ' : ''}${mb(c.frees)}</span>`}</label>`).join('')}</div>
     <div data-gh>${repoFields()}
@@ -273,7 +374,7 @@ function freeDialog(p, chosen) {
       <label class="check"><input type="checkbox" name="okUncommitted"><span>Continue, and keep them in the local store until I restore</span></label>
       <button type="button" data-check>Check again</button></div>` : ''}
     <div data-effects></div>
-    <label class="field" data-delete hidden>To confirm, type the project name: <b>${esc(nameOf(p))}</b><input type="text" name="confirmDelete" autocomplete="off" spellcheck="false"></label>${foot('Free up space')}`,
+    <label class="field" data-delete hidden>To confirm, type the project name: <b>${esc(nameOf(p))}</b><input type="text" name="confirmDelete" autocomplete="off" spellcheck="false"></label>${foot('Free up space', 'clean')}`,
     f => run(p.id, f.op.value, f.op.value === 'github' ? { repo: readRepo(f), makeDefault: f.makeDefault?.checked, okLeak: f.okLeak?.checked } : { okUncommitted: f.okUncommitted?.checked, confirmDelete: f.op.value === 'delete' ? f.confirmDelete.value.trim() : undefined }),
     f => {
       const submit = f.querySelector('[type=submit]');
@@ -282,9 +383,9 @@ function freeDialog(p, chosen) {
         const c = list.find(x => x.op === f.op.value);
         f.querySelector('[data-gh]').hidden = c?.op !== 'github';
         f.querySelector('[data-effects]').innerHTML = c ? effects(p, c.op) : '';
-        submit.textContent = c ? `Free ${c.about ? 'about ' : ''}${mb(c.frees)}` : 'Choose an option';
+        const label = submit.querySelector('span'); label.textContent = c ? `Free ${c.about ? 'about ' : ''}${mb(c.frees)}` : 'Choose an option';
         const del = c?.op === 'delete'; f.querySelector('[data-delete]').hidden = !del; submit.classList.toggle('danger', del);
-        if (del) submit.textContent = `Delete for good, free ${mb(c.frees)}`;
+        if (del) label.textContent = `Delete for good, free ${mb(c.frees)}`;
         const warn = f.querySelector('[data-unsaved]'); if (warn) warn.hidden = c?.op !== 'git';
         if (c?.op !== 'github') submit.disabled = !c || (c.op === 'git' && !!warn && !f.okUncommitted.checked) || (del && f.confirmDelete.value.trim() !== nameOf(p));
       };
@@ -306,13 +407,13 @@ function manyDialog(ps) {
   const ways = [['best', 'Suggested option for each project', 'Keeps the git history where possible, otherwise makes an archive.'], ['git', 'Empty the folders, keep their git history', 'Switches the projects to an empty branch. Restore switches them back.'],
     ['github', 'Archive to GitHub', 'One archive file per project, in a repo you choose.'], ['local', 'Archive on this PC', 'One small file per project on this disk.'], ['clean', 'Remove rebuildable files only', 'Your code stays in the folders, ready to open.']]
     .map(([op, label, text]) => { const all = plan(op), go = all.filter(x => !x.why); return { op, label, text, go, skip: all.filter(x => x.why), frees: go.reduce((a, x) => a + x.c.frees, 0) }; });
-  dialog(`<h2 id="dlgTitle">Free up space in ${plural(ps.length, 'project')}</h2>
-    <div class="ways" role="radiogroup" aria-label="How to free space">${ways.map(w => `<label class="way ${w.go.length ? '' : 'off'}"><input type="radio" name="op" value="${w.op}" ${w.go.length ? '' : 'disabled'}>
+  dialog(`<h2 id="dlgTitle">${ic('clean')}Free up space in ${plural(ps.length, 'project')}</h2>
+    <div class="ways" role="radiogroup" aria-label="How to free space">${ways.map(w => `<label class="way ${w.go.length ? '' : 'off'}"><input type="radio" name="op" value="${w.op}" ${w.go.length ? '' : 'disabled'}>${ic({ best: 'clean', git: 'gitempty', github: 'archive', local: 'pc', clean: 'clean' }[w.op])}
       <span><b>${w.label}</b><br><span class="dim">${w.go.length ? w.text : 'Not available for any of these projects.'}${w.go.length && w.skip.length ? ` Works for ${w.go.length} of ${ps.length}.` : ''}</span></span>
       ${w.go.length ? `<span class="size">${mb(w.frees)}</span>` : ''}</label>`).join('')}</div>
     <div data-gh>${repoFields()}</div><div data-unsaved class="warn ask" hidden><span data-which></span>
       <label class="check"><input type="checkbox" name="okUncommitted"><span>Continue, and keep these files in the local store until I restore</span></label></div>
-    <div data-effects></div>${foot('')}`,
+    <div data-effects></div>${foot('', 'clean')}`,
     f => { const w = ways.find(x => x.op === f.op.value), repo = readRepo(f); runMany(w.go.map(x => [x.p.id, x.c.op, x.c.op === 'github' ? { repo, makeDefault: f.makeDefault?.checked } : { okUncommitted: f.okUncommitted.checked }])); },
     f => {
       const submit = f.querySelector('[type=submit]');
@@ -325,7 +426,7 @@ function manyDialog(ps) {
           + (has('git') ? '<p>Anything git doesn’t have, such as uncommitted files and key files, is saved in the local store.</p>' : '')
           + (gh ? '<p>Key files are not uploaded to GitHub. They stay on this PC.</p>' : '')
           + '<p class="dim">Projects are processed one at a time. If one fails, it is left unchanged and the others continue.</p>';
-        submit.textContent = w ? `Free ${mb(w.frees)} in ${plural(w.go.length, 'project')}` : 'Choose an option';
+        submit.querySelector('span').textContent = w ? `Free ${mb(w.frees)} in ${plural(w.go.length, 'project')}` : 'Choose an option';
         const dirty = w ? w.go.filter(x => x.c.op === 'git' && x.p.dirty) : [], warn = f.querySelector('[data-unsaved]');
         warn.hidden = !dirty.length;
         f.querySelector('[data-which]').innerHTML = `<b>Not in git yet.</b> To have these in git, commit them first:<ul>${dirty.map(x => `<li><b>${esc(nameOf(x.p))}</b>: ${plural(x.p.dirty, 'uncommitted file')}</li>`).join('')}</ul>`;
@@ -340,12 +441,12 @@ const lines = el => el.value.split('\n').map(x => x.trim()).filter(Boolean);
 const gitAccount = x => x.replace(/^\w+:\/\//, '').replace(/^[^@/]*@/, '').replace(/\/+$/, '');
 function settingsDialog() {
   const s = S.settings;
-  dialog(`<h2 id="dlgTitle">Settings</h2>
+  dialog(`<h2 id="dlgTitle">${ic('settings')}Settings</h2>
     <label class="field">Default GitHub repo for archives<select name="repo"><option value="">Ask next time I archive</option>${S.repos.filter(r => !r.public || r.name === s.repo).map(r => `<option ${r.name === s.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
     <p class="dim">Repos from your GitHub account${S.user ? `, ${esc(S.user)}` : ''}. Public repos can be chosen only when you free up space, where the warning is shown.</p>
     <label class="field">Local store folder<input type="text" name="store" required value="${esc(s.store)}"></label>
     <p class="dim">Holds key files and archives kept on this PC. They exist only on this disk, so back this folder up.</p>
-    <button type="button" data-open>Open folder</button> <span data-msg class="dim" role="status"></span>
+    <button type="button" data-open>${ic('open')}Open folder</button> <span data-msg class="dim" role="status"></span>
     <label class="field">My git accounts, one per line<textarea name="mine" rows="3" spellcheck="false" placeholder="github.com/your-name">${esc(s.myGits.join('\n'))}</textarea></label>
     <p class="dim">Any host works, for example <code>dev.azure.com/my-company</code>. Projects from other gits start blocked until you unblock them.</p>
     <label class="field">Folders never uploaded to my GitHub, one per line<textarea name="work" rows="3">${esc(s.workPaths.join('\n'))}</textarea></label>
@@ -354,7 +455,7 @@ function settingsDialog() {
     f => { f.querySelector('[data-open]').onclick = async () => { f.querySelector('[data-msg]').textContent = await api.openStore() || ''; }; });
 }
 function addDialog() {
-  dialog(`<h2 id="dlgTitle">Add a folder</h2><p>Use this for a project the scan did not find.</p>
+  dialog(`<h2 id="dlgTitle">${ic('folder')}Add a folder</h2><p>Use this for a project the scan did not find.</p>
     <label class="field">Folder path<input type="text" name="path" required placeholder="D:\\Work\\test\\vite uni"></label>${foot('Add folder')}`,
     async f => { await api.addFolder(f.path.value.trim()); await refresh(); say('Folder added'); });
 }
@@ -376,7 +477,7 @@ async function work(id, op, opts) {
     S = await api.getState();
     const left = S.projects.find(x => x.id === id), after = left ? onDisk(left) : { code: 0, air: 0 }, diff = before.code + before.air - after.code - after.air;
     freed = Math.max(0, freed + diff); result = { ok: true, freed: diff };
-    if (op === 'delete') { notes.delete(id); open.delete(id); notify(`${nameOf(p)} was deleted, ${mb(diff)} freed.`, { ok: true }); }
+    if (op === 'delete') { notes.delete(id); notify(`${nameOf(p)} was deleted, ${mb(diff)} freed.`, { ok: true }); }
     else if (op === 'load') notes.set(id, S.projects.find(x => x.id === id).packagesMissing && r.rebuild ? { text: 'Restored. Its packages are not installed yet. Command:', cmd: r.rebuild } : { text: 'Restored. The project is back in its folder.' });
     else if (op === 'rebuild') notes.set(id, { text: `Packages rebuilt, using ${mb(-diff)}. The project is ready to work on.` });
     else if (op === 'clean') notes.set(id, { text: `Rebuildable files removed, ${mb(diff)} freed.${r.rebuild ? ' To get them back:' : ''}`, cmd: r.rebuild });
@@ -402,15 +503,17 @@ const batchText = b => b.done < b.total ? `Working, ${b.done} of ${b.total} fini
 
 // What the current selection allows
 function picked() {
-  const ps = S.projects.filter(p => sel.has(p.id) && !busy.has(p.id));
+  const ps = S.projects.filter(p => sel.has(p.id) && !busy.has(p.id) && !p.pending);
   return { all: ps, free: ps.filter(p => p.status === 'loaded' && !p.blocked && choices(p).some(c => !c.why)), block: ps.filter(p => !p.blocked), unblock: ps.filter(p => p.blocked), rebuild: ps.filter(canRebuild), load: ps.filter(p => p.status === 'unloaded' && !p.blocked) };
 }
 function renderBulk() {
   const k = picked(), n = k.all.length, b = (act, label, list, cls = '') => list.length ? `<button class="${cls}" data-act="${act}">${label}${list.length < n ? ` (${list.length})` : ''}</button>` : '';
-  const working = batch && batch.done < batch.total;
-  $('#bulk').hidden = !n && !batch;
-  $('#bulk').innerHTML = (batch ? `<div><b>${batchText(batch)}</b><span class="acts">${working ? ([...busy.values()].some(x => x.waiting) ? '<button data-act="cancelAll">Cancel waiting</button>' : '') : '<button data-act="endBatch">Dismiss</button>'}</span></div>` : '')
-    + (n ? `<div><b>${n} selected${k.all.some(p => !shownIds.includes(p.id)) ? `, ${k.all.filter(p => !shownIds.includes(p.id)).length} not shown` : ''}</b><span class="acts">${b('manyFree', 'Free up space', k.free, 'main')}${b('manyLoad', 'Restore', k.load)}${b('manyRebuild', 'Rebuild packages', k.rebuild)}${b('manyBlock', 'Block', k.block)}${b('manyUnblock', 'Unblock', k.unblock)}<button data-act="clearSel">Clear</button></span></div>` : '');
+  const working = batch && batch.done < batch.total, air = k.all.reduce((s, p) => s + airOf(p), 0);
+  $('#bulk').innerHTML = `<div class="seg" role="group" aria-label="How to show projects">${[['folder', 'By folder'], ['list', 'List']].map(([v, l]) => `<button data-act="view" data-v="${v}" aria-pressed="${view === v}">${l}</button>`).join('')}</div>`
+    + (batch ? `<div class="bstat"><b>${batchText(batch)}</b><span class="pacts">${working ? ([...busy.values()].some(x => x.waiting) ? '<button data-act="cancelAll">Cancel waiting</button>' : '') : '<button data-act="endBatch">Dismiss</button>'}</span></div>` : '')
+    + `<div><b>${n ? `${n} selected${k.all.some(p => !shownIds.includes(p.id)) ? `, ${k.all.filter(p => !shownIds.includes(p.id)).length} not shown` : ''}` : 'Nothing selected'}</b> <span class="dim">${n ? (air ? `· ${mb(air)} can be rebuilt` : '') : '· Tick projects to act on several at once.'}</span></div>`
+    + (n ? `<div class="pacts">${b('manyFree', 'Free up space', k.free, 'main')}${b('manyLoad', 'Restore', k.load, 'main')}${b('manyRebuild', 'Rebuild packages', k.rebuild)}${b('manyBlock', 'Block', k.block)}${b('manyUnblock', 'Unblock', k.unblock)}<button data-act="clearSel">Clear</button></div>`
+      : '<div class="pacts"><button class="main" disabled>Free up space</button><button disabled>Block</button><button disabled>Clear</button></div>');
   const on = shownIds.filter(id => sel.has(id)).length;
   $('#pickall').checked = on > 0 && on === shownIds.length; $('#pickall').indeterminate = on > 0 && on < shownIds.length;
 }
@@ -419,13 +522,14 @@ function renderBulk() {
 async function loading(fn, first) {
   const c = document.body.classList; c.add('loading'); c.toggle('first', !!first);
   for (const b of document.querySelectorAll('.tools button')) b.disabled = true;
-  try { await fn(); } finally { c.remove('loading', 'first'); for (const b of document.querySelectorAll('.tools button')) b.disabled = false; }
+  try { await fn(); scannedAt = Date.now(); } finally { c.remove('loading', 'first'); for (const b of document.querySelectorAll('.tools button')) b.disabled = false; }
 }
 /** The folder may have changed since the scan, so a project is read again when it is opened or worked on. */
 async function readAgain(id) {
   const p = S.projects.find(x => x.id === id); if (S.sample || busy.size || p?.status !== 'loaded') return;
   await api.check(id); S = await api.getState(); render();
 }
+const pendingId = id => S.projects.find(p => p.id === id)?.pending;
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { notify(e.message, { log: e.log }); say(`Error: ${e.message}`); } };
 document.addEventListener('click', guard(async e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -438,7 +542,12 @@ document.addEventListener('click', guard(async e => {
     S ? render() : renderNotice(); $(act === 'listErrors' ? '#notice [data-act=listErrors]' : '#notice button')?.focus({ preventScroll: true }); return;
   }
   const p = S.projects.find(x => x.id === b.dataset.id);
-  if (act === 'toggle') { open.has(p.id) ? open.delete(p.id) : open.add(p.id); render(); if (open.has(p.id)) await readAgain(p.id); }
+  if (act === 'show') { cur = p.id; render(); $('.pane').scrollTop = 0; await readAgain(p.id); }
+  if (act === 'view') { view = b.dataset.v; store('pm.view', view); render(); $(`#bulk [data-v="${view}"]`)?.focus({ preventScroll: true }); }
+  if (act === 'fold') { unfolded.has(b.dataset.key) ? unfolded.delete(b.dataset.key) : unfolded.add(b.dataset.key); readFirst(groupIds.get(b.dataset.key)); render(); $(`#list [data-act="fold"][data-key="${CSS.escape(b.dataset.key)}"]`)?.focus({ preventScroll: true }); }
+  if (act === 'toggleFilters') { const h = $('#fgrid').hidden = !$('#fgrid').hidden; b.textContent = h ? 'Show' : 'Hide'; b.setAttribute('aria-expanded', String(!h)); }
+  if (act === 'openRemote') { const m = await api.openRemote(p.id); if (m) notes.set(p.id, { text: m }), render(); }
+  if (act === 'archive') { b.disabled = true; try { await readAgain(p.id); } finally { render(); } const now = S.projects.find(x => x.id === p.id), cs = now && choices(now), op = ['github', 'local'].find(o => !cs?.find(c => c.op === o).why); if (now && op) freeDialog(now, op); }
   if (act === 'free') { b.disabled = true; b.textContent = 'Checking…'; try { await readAgain(p.id); } finally { render(); } const now = S.projects.find(x => x.id === p.id); if (now) freeDialog(now); }
   if (act === 'load') run(p.id, 'load', {});
   if (act === 'block' || act === 'unblock') {
@@ -446,7 +555,7 @@ document.addEventListener('click', guard(async e => {
     await api.setLock(p.id, act === 'block' ? 'blocked' : 'open'); await refresh(); scrollTo(0, y);
     // On the Blocked and Unblocked tabs the row leaves the list, so the next one takes the focus.
     const next = shownIds[Math.min(at, shownIds.length - 1)];
-    if (!focusRow(act === 'block' ? 'unblock' : 'block', p.id) && next) focusRow('toggle', next);
+    if (!focusRow(act === 'block' ? 'unblock' : 'block', p.id) && next) focusRow('show', next);
     say(`${nameOf(p)} ${act}ed`);
   }
   if (act === 'mine') { await api.saveSettings({ myGits: [...S.settings.myGits, p.account || p.remote] }); await refresh(); say(`${p.account || p.remote} added to my git accounts`); }
@@ -454,8 +563,8 @@ document.addEventListener('click', guard(async e => {
   if (act === 'dismiss') { notes.delete(p.id); render(); }
   if (act === 'retry') { const [op, o] = notes.get(p.id).retry; run(p.id, op, o); }
   if (act === 'copy') { try { await navigator.clipboard.writeText(notes.get(p.id).cmd); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy it'; } }
-  if (act === 'showStale') { $('#age').value = '6'; $('#dirty').value = ''; filter = 'all'; $('#search').value = ''; $('#owner').value = ''; $('#sort').value = 'old'; resort(); render(); $('#age').focus(); }
-  if (act === 'resetFilters') { $('#age').value = $('#owner').value = $('#search').value = ''; $('#dirty').value = ''; filter = 'all'; render(); $('#search').focus(); }
+  if (act === 'showStale') { $('#age').value = '6'; $('#git').value = ''; filter = 'all'; $('#search').value = ''; $('#owner').value = ''; $('#sort').value = 'old'; $('#fgrid').hidden = false; resort(); render(); $('#age').focus(); }
+  if (act === 'resetFilters') { $('#age').value = $('#owner').value = $('#search').value = ''; $('#git').value = ''; filter = 'all'; render(); $('#search').focus(); }
   if (act === 'rebuild') run(p.id, 'rebuild', {});
   if (act === 'stop') { b.disabled = true; await api.stop(p.id); }
   if (act === 'manyRebuild') runMany(picked().rebuild.map(x => [x.id, 'rebuild', {}]));
@@ -472,7 +581,8 @@ document.addEventListener('click', guard(async e => {
   }
   if (act === 'openArchive') { const m = await api.openArchive(p.id); if (m) notes.set(p.id, { text: m }), render(); }
   if (act === 'openProject') { const m = await api.openProject(p.id); if (m) notes.set(p.id, { text: m }), render(); }
-  if (act === 'changeRoot') { if (await api.changeRoot()) { order = []; sel.clear(); notes.clear(); freed = 0; $('#headline').textContent = 'Projects Manager'; await loading(refresh, true); } }
+  if (act === 'changeRoot') { if (await api.changeRoot()) { order = []; sel.clear(); notes.clear(); freed = 0; await loading(refresh, true); } }
+  if (act === 'zoomIn' || act === 'zoomOut' || act === 'zoomReset') showZoom(await api.zoom(act === 'zoomIn' ? 'in' : act === 'zoomOut' ? 'out' : 'reset'));
   if (act === 'settings') settingsDialog();
   if (act === 'add') addDialog();
   if (act === 'rescan') { await loading(async () => { closed.clear(); await api.rescan(); order = []; await refresh(); }); b.focus(); }
@@ -480,8 +590,12 @@ document.addEventListener('click', guard(async e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.act === 'sel') { t.checked ? sel.add(t.dataset.id) : sel.delete(t.dataset.id); render(); }
-  if (t.id === 'pickall') { for (const id of shownIds) t.checked && !busy.has(id) ? sel.add(id) : sel.delete(id); render(); }
+  if (t.dataset.act === 'selGroup') { for (const id of groupIds.get(t.dataset.key) ?? []) t.checked && !busy.has(id) && !pendingId(id) ? sel.add(id) : sel.delete(id); render(); }
+  if (t.id === 'pickall') { for (const id of shownIds) t.checked && !busy.has(id) && !pendingId(id) ? sel.add(id) : sel.delete(id); render(); }
 });
 $('#search').oninput = render; $('#sort').onchange = () => { resort(); render(); };
-$('#age').onchange = $('#owner').onchange = $('#dirty').onchange = render;
+$('#age').onchange = $('#owner').onchange = $('#git').onchange = render;
+setInterval(() => { if (S?.root) $('#scanned').textContent = scannedText(); }, 30000);
+const showZoom = z => { $('#zoom').hidden = false; $('#zoomLabel').textContent = Math.round(z * 100) + '%'; };
+if (api.zoom) { window.addEventListener('zoom', e => showZoom(e.detail)); guard(async () => showZoom(await api.zoom('get')))(); }
 guard(() => loading(refresh, true))();

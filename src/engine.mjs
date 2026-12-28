@@ -23,7 +23,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 export class Engine {
   constructor({ settingsFile, github = new GitHub(), skip = [], fault = () => {}, patience }) {
-    Object.assign(this, { settingsFile, github, skip, fault, patience, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0 });
+    Object.assign(this, { settingsFile, github, skip, fault, patience, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0, pending: new Set(), queue: [] });
   }
 
   // ---- settings and registry ----
@@ -74,12 +74,29 @@ export class Engine {
     await (this.scanning ??= this.rescan());
     // Restored by a script while the window was open
     for (const [id, r] of Object.entries(this.reg.projects)) if (!r.entry && !this.scan.has(id) && await exists(native(this.root, id))) await this.look(id);
-    const ids = new Set([...this.scan.keys(), ...Object.keys(this.reg.projects).filter(id => this.reg.projects[id].entry)]);
+    return this.build();
+  }
+  /** Like getState, but returns as soon as the folders are listed. Projects still being read are marked pending. */
+  async snapshot() {
+    if (!this.root) return this.getState();
+    if (!this.running) await this.load();
+    this.scanning ??= this.rescan(); await this.discovered;
+    return this.build();
+  }
+  /** Reads these projects first, because the person is looking at them. */
+  prioritize(ids) {
+    const q = this.queue; if (!q?.length) return;
+    const front = ids.filter(id => q.includes(id));
+    q.splice(0, q.length, ...front, ...q.filter(id => !front.includes(id)));
+  }
+  build() {
+    const ids = new Set([...this.scan.keys(), ...this.pending, ...Object.keys(this.reg.projects).filter(id => this.reg.projects[id].entry)]);
     const { myGits, workPaths } = this.settings, repo = this.defaultRepo;
-    return { root: this.root, user: this.github.user, githubError: this.githubError, warning: this.warning, repos: this.repos, settings: { repo, myGits: myGits ?? [], workPaths, store: this.store }, projects: [...ids].map(id => this.view(id)).filter(Boolean) };
+    return { root: this.root, pending: this.pending.size, user: this.github.user, githubError: this.githubError, warning: this.warning, repos: this.repos, settings: { repo, myGits: myGits ?? [], workPaths, store: this.store }, projects: [...ids].map(id => this.view(id)).filter(Boolean) };
   }
   view(id) {
     const r = this.reg.projects[id] ?? {}, i = r.entry?.info ?? this.scan.get(id);
+    if (!i && this.pending.has(id)) return { id, path: id, pending: true, code: 0, history: 0, air: [], used: today(), git: false, dirty: 0, changes: [], unpushed: 0, stashes: 0, remote: '', account: '', secrets: [], kept: [], orphans: [], leaked: null, linked: null, rebuild: '', work: false, foreign: false, blocked: true, packagesMissing: false, status: 'loaded' };
     if (!i) return null;
     // The main git decides ("origin"). A fork's extra link to the original author does not make it foreign.
     const owners = i.remote ? [i.remote] : i.remotes;
@@ -96,14 +113,26 @@ export class Engine {
     catch (e) { if (!await exists(dir)) { this.scan.delete(id); return null; } i = { code: 0, air: [], used: today(), kept: [], secrets: [], parts: [], git: false, remotes: [], remote: '', dirty: 0, unpushed: 0, stashes: 0, changes: [], leaked: [], linked: null, rebuild: '', error: `This folder can’t be read: ${e.message}` }; }
     this.scan.set(id, i); return i;
   }
-  async rescan() {
-    this.scan.clear();
+  rescan() {
+    this.scan.clear(); this.pending = new Set(); const gen = this.gen = (this.gen ?? 0) + 1, q = this.queue = [];
+    this.discovered = this.listProjects(q);
+    return this.discovered.then(() => Promise.all([this.readQueue(q, gen), this.loadGitHub()])).then(() => this.finishScan());
+  }
+  /** Reads the projects in the queue, six at a time. A newer scan stops this one. */
+  async readQueue(q, gen) {
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (q.length && gen === this.gen) { const id = q.shift(); try { await this.look(id); } finally { this.pending.delete(id); } }
+    }));
+  }
+  async finishScan() {
+    if (this.reg.leftovers?.length && !this.githubError) await this.locked(() => this.cleanGitHub()).catch(() => {});
+  }
+  async listProjects(q) {
     const skip = new Set([this.store, ...this.skip].map(p => path.resolve(p).toLowerCase()));
     for (const [id, r] of Object.entries(this.reg.projects)) if (r.entry) skip.add(native(this.root, id).toLowerCase());
     const added = []; for (const id of this.settings.added) if (!this.reg.projects[id]?.entry && await exists(native(this.root, id))) added.push(id);
     const found = (await discover(this.root, skip)).filter(id => !added.some(a => id.startsWith(a + '/')));
-    await Promise.all([pool([...new Set([...found, ...added])], 4, id => this.look(id)), this.loadGitHub()]);
-    if (this.reg.leftovers?.length && !this.githubError) await this.locked(() => this.cleanGitHub()).catch(() => {});
+    for (const id of new Set([...found, ...added])) { q.push(id); this.pending.add(id); }
   }
   async loadGitHub() {
     try {
