@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<title>Projects Manager</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading first">
+<section id="notice" aria-label="Notifications" hidden></section>
+<p id="sample" class="sample" hidden></p>
+<header>
+  <h1 id="headline">Projects Manager</h1>
+  <div class="bar total" id="totalbar" role="img"></div>
+  <p class="legend"><span><i class="k code"></i><b id="lgCode"></b> code and git history</span>
+    <span><i class="k air"></i><b id="lgAir"></b> can be rebuilt</span>
+    <span id="lgHeld"></span>
+    <span id="lgFreed"></span></p>
+  <div class="top">
+    <span class="root" id="root"></span>
+    <div class="tools">
+      <button data-act="changeRoot" id="changeRoot" hidden>Change folder</button>
+      <button data-act="rescan">Rescan</button>
+      <button data-act="add">Add folder</button>
+      <button data-act="settings">Settings</button>
+    </div>
+  </div>
+  <p id="stale" class="note" hidden></p>
+</header>
+<section class="welcome">
+  <p id="missingRoot" class="note ask" role="status" hidden></p>
+  <p>Pick the folder where you keep your projects, for example <b>D:\Work</b>. Projects Manager finds the projects inside it and shows how much space each one takes.</p>
+  <p>Choosing a folder doesn’t change or remove any project. You can pick another one later.</p>
+  <button data-act="changeRoot" class="main">Choose folder</button>
+</section>
+<div class="spin" role="status"><i></i><p>Looking through your projects…</p></div>
+<main>
+  <div class="controls">
+    <div class="filters" id="filters" role="group" aria-label="Filter projects"></div>
+    <input id="search" type="search" placeholder="Find a project" aria-label="Find a project">
+  </div>
+  <div class="controls">
+    <label>Last used <select id="age"><option value="">Any time</option><option value="recent">In the last 30 days</option><option value="3">Over 3 months ago</option><option value="6">Over 6 months ago</option><option value="12">Over a year ago</option></select></label>
+    <label>Owner <select id="owner"><option value="">All</option><option value="mine">Mine</option><option value="other">Not mine</option><option value="none">No owner (no git connected)</option></select></label>
+    <label>Uncommitted changes <select id="dirty"><option value="">Any</option><option value="with">With</option><option value="without">Without</option></select></label>
+    <label>Sort <select id="sort"><option value="size">Largest first</option><option value="recent">Recently used first</option><option value="old">Longest unused first</option><option value="name">Name</option></select></label>
+    <button data-act="resetFilters" id="reset" hidden>Show all projects</button>
+  </div>
+  <label class="pick"><input type="checkbox" id="pickall"> Select all shown</label>
+  <ul id="list"></ul>
+  <div id="bulk" class="bulk" role="region" aria-label="Actions for several projects" hidden></div>
+</main>
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div id="live" class="sr" aria-live="polite"></div>
+<script src="sample-api.js"></script>
+<script src="real-api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
