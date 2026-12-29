@@ -8,7 +8,7 @@ import { snapshot } from '../src/archive.mjs';
 import { keep, put, richRepo, world } from './helpers.mjs';
 
 // A crash: the engine stops dead, and a new one starts on the same folder.
-const crash = async (w, stage, id, op, nth = 1) => { let n = 0; const e = await w.make({ fault: s => s === stage && ++n === nth ? new Promise(() => {}) : undefined }); const hung = new Promise(r => { const f = e.fault; e.fault = s => { const x = f(s); if (x) r(); return x; }; }); await Promise.race([hung, e.run(id, op, { okUncommitted: true }).then(() => { throw new Error(`never reached "${stage}"`); })]); return w.make(); };
+const crash = async (w, stage, id, op, nth = 1) => { let n = 0; const e = await w.make({ fault: s => s === stage && ++n === nth ? new Promise(() => {}) : undefined }); const hung = new Promise(r => { const f = e.fault; e.fault = s => { const x = f(s); if (x) r(); return x; }; }); await Promise.race([hung, e.run(id, op).then(() => { throw new Error(`never reached "${stage}"`); })]); return w.make(); };
 test('crash before the registry is saved: undone', async t => {
   const w = await world(t, { lazy: true }), r = await richRepo(w, 'a'), before = await snapshot(r.dir), e = await crash(w, 'commit', 'a', 'local');
   mustMatch(before, await snapshot(r.dir), 'changed'); assert.equal((await e.getState()).projects[0].status, 'loaded'); assert.deepEqual(e.reg.pending, []);
@@ -33,5 +33,5 @@ test('own git: crash while deleting, moving files or switching back is finished'
   const w = await world(t, { lazy: true }), r = await richRepo(w, 'a'), before = await keep(r.dir), refs = r.refs(), status = r.status();
   await crash(w, 'delete', 'a', 'git'); assert.deepEqual((await fs.readdir(r.dir)).sort(), ['.git', 'ARCHIVED.txt', 'restore.cmd']); assert.ok(!(await fs.readdir(path.join(r.dir, '.git'))).some(n => n.startsWith('pm-')));
   await crash(w, 'move', 'a', 'load', 3); mustMatch(before, await keep(r.dir), 'changed'); assert.equal(r.refs(), refs); assert.equal(r.status(), status);
-  await (await w.make()).run('a', 'git', { okUncommitted: true }); await crash(w, 'back', 'a', 'load'); mustMatch(before, await keep(r.dir), 'changed'); assert.equal(r.refs(), refs); assert.equal(r.status(), status);
+  await (await w.make()).run('a', 'git'); await crash(w, 'back', 'a', 'load'); mustMatch(before, await keep(r.dir), 'changed'); assert.equal(r.refs(), refs); assert.equal(r.status(), status);
 });

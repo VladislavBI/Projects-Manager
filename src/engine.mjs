@@ -6,10 +6,13 @@ import { isGitHub, isInside, isMine, isSecret, parseRemote } from './rules.mjs';
 import { discover, inspect } from './inspect.mjs';
 import { finish, mustMatch, pack, snapshot, unpack } from './archive.mjs';
 import { buildOwnGit, comeBack, describeFrom, forgetSpare, leave, mayReturn, planBranch, refreshStamps, saveOwnGit, undoLeave } from './owngit.mjs';
+import { commitAll } from './commit.mjs';
 import { commandsFor, describe, runCommand } from './rebuild.mjs';
 import { GitHub } from './github.mjs';
 
+const COMMIT_FIRST = 'Commit your changes first. Nothing was removed.';
 const STEPS = {
+  commit: ['Committing'],
   clean: ['Checking what can be removed', 'Removing rebuildable folders'],
   git: ['Listing files to keep', 'Saving what git doesn’t have', 'Comparing every file', 'Switching to an empty branch'],
   github: ['Checking the GitHub repo', 'Listing files to keep', 'Compressing', 'Checking the archive', 'Uploading to GitHub', 'Checking the uploaded copy', 'Freeing space'],
@@ -22,8 +25,9 @@ const IN_USE = 'A program has a file open in this folder. Close it and try again
 const today = () => new Date().toISOString().slice(0, 10);
 
 export class Engine {
-  constructor({ settingsFile, github = new GitHub(), skip = [], fault = () => {}, patience }) {
-    Object.assign(this, { settingsFile, github, skip, fault, patience, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0, pending: new Set(), queue: [] });
+  constructor({ settingsFile, github = new GitHub(), skip = [], fault = () => {}, patience, keepsUncommitted = false }) {
+    // keepsUncommitted is for tests only: it lets them check that the copy code keeps even a messy folder exactly.
+    Object.assign(this, { settingsFile, github, skip, fault, patience, keepsUncommitted, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0, pending: new Set(), queue: [] });
   }
 
   // ---- settings and registry ----
@@ -96,7 +100,7 @@ export class Engine {
   }
   view(id) {
     const r = this.reg.projects[id] ?? {}, i = r.entry?.info ?? this.scan.get(id);
-    if (!i && this.pending.has(id)) return { id, path: id, pending: true, code: 0, history: 0, air: [], used: today(), git: false, dirty: 0, changes: [], unpushed: 0, stashes: 0, remote: '', account: '', secrets: [], kept: [], orphans: [], leaked: null, linked: null, rebuild: '', work: false, foreign: false, blocked: true, packagesMissing: false, status: 'loaded' };
+    if (!i && this.pending.has(id)) return { id, path: id, pending: true, code: 0, history: 0, air: [], used: today(), git: false, dirty: 0, changes: [], unpushed: 0, stashes: 0, remote: '', account: '', secrets: [], description: '', tech: [], kept: [], orphans: [], leaked: null, linked: null, rebuild: '', work: false, foreign: false, blocked: true, packagesMissing: false, status: 'loaded' };
     if (!i) return null;
     // The main git decides ("origin"). A fork's extra link to the original author does not make it foreign.
     const owners = i.remote ? [i.remote] : i.remotes;
@@ -104,7 +108,7 @@ export class Engine {
     const foreign = owners.some(x => !isMine(x, this.settings.myGits ?? []));
     const blocked = r.lock ? r.lock === 'blocked' : foreign || (work && !owners.length);
     const e = r.entry;
-    return { id, path: id, code: i.code, history: i.history ?? 0, from: e?.own ? describeFrom(e.own) : undefined, air: i.air, used: i.used, git: i.git, dirty: i.dirty, changes: i.changes, unpushed: i.unpushed, stashes: i.stashes, remote: i.remote || i.remotes[0] || '', account: i.account || i.remotes[0] || '', secrets: i.secrets, kept: i.kept, orphans: i.orphans ?? [], leaked: i.leaked.length ? i.leaked : null, linked: i.linked,
+    return { id, path: id, code: i.code, history: i.history ?? 0, from: e?.own ? describeFrom(e.own) : undefined, air: i.air, used: i.used, git: i.git, dirty: i.dirty, changes: i.changes, unpushed: i.unpushed, stashes: i.stashes, remote: i.remote || i.remotes[0] || '', account: i.account || i.remotes[0] || '', secrets: i.secrets, description: i.description ?? '', tech: i.tech ?? [], kept: i.kept, orphans: i.orphans ?? [], leaked: i.leaked.length ? i.leaked : null, linked: i.linked,
       gitWhy: i.gitWhy, rebuild: i.rebuild, work, foreign, blocked, packagesMissing: !e && !!r.missing?.length, status: e ? 'unloaded' : 'loaded', place: e?.place, repo: e?.repo, archive: e?.size, when: e?.when, error: i.error };
   }
   async look(id) {
@@ -184,13 +188,14 @@ export class Engine {
     if (op === 'load') return p.status === 'unloaded' ? null : 'This project is already in its folder.';
     if (p.status !== 'loaded') return 'This project is archived. Restore it first.';
     if (p.error) return p.error;
+    if (op === 'commit') return !p.git ? 'This project has no git.' : !p.dirty ? 'There is nothing to commit.' : null;
     if (op === 'rebuild') return p.packagesMissing ? null : 'Its packages are already installed.';
     if (op === 'clean') return p.air.length ? null : 'There are no rebuildable files left.';
     if (!['git', 'github', 'local', 'delete'].includes(op)) return 'Unknown action.';
     if (p.linked) return `Its folder can’t be ${op === 'delete' ? 'deleted' : 'emptied'} because it shares git data with ${p.linked}.`;
     if (op === 'github' && p.work) return 'This project is marked “No GitHub upload”.';
-    if (op === 'git') return !p.git ? 'This project has no git.' : p.gitWhy;
-    return null;
+    if (op === 'git' && (!p.git || p.gitWhy)) return !p.git ? 'This project has no git.' : p.gitWhy;
+    return op !== 'delete' && p.dirty && !this.keepsUncommitted ? COMMIT_FIRST : null;
   }
   run(id, op, opts = {}, onStep = () => {}) {
     const job = this.chain.then(() => this.locked(() => this.perform(id, op, opts, onStep)));
@@ -204,6 +209,12 @@ export class Engine {
     if (why) throw new UserError(why);
     const dir = native(this.root, id), step = i => onStep(STEPS[op][i], (i + .3) / STEPS[op].length);
     if (op === 'rebuild') return this.rebuild(id, dir, onStep);
+    if (op === 'commit') {
+      step(0);
+      const left = await commitAll(dir, p.air.map(a => a[0]), opts.message);
+      await this.look(id);
+      return { left };
+    }
     if (op === 'delete') return this.deleteForGood(id, dir, seen, p, opts, step);
     const tmp = path.join(this.store, 'tmp'); await removeTree(tmp); await fs.mkdir(tmp, { recursive: true });
     try {
@@ -220,8 +231,6 @@ export class Engine {
 
   async free(id, dir, p, op, opts, tmp, step) {
     const info = this.scan.get(id), skip = new Set(p.air.map(a => a[0]));
-    // Checked on fresh data, so changes made after the window was opened are caught too.
-    if (op === 'git' && !opts.okUncommitted && p.dirty) throw new UserError('This project has changes that are not in its git yet. Commit them, or confirm that they should be kept on this PC. Nothing was removed.', (p.changes ?? []).join('\n'));
     const disk = await fs.statfs(this.store);
     if (disk.bavail * disk.bsize < (p.code * 3 + 100) * 1048576) throw new UserError('There is not enough free disk space to make and check a copy first. Nothing was removed.');
     if (op === 'github' && p.leaked) {

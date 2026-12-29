@@ -16,8 +16,27 @@ The folder script is `restore.cmd`. Each button has a short explanation on hover
 ## Uncommitted changes (requested by the user)
 
 - Projects with uncommitted files are tagged in the list, with the number of files, unpushed commits and stashes.
-- Choosing "get it back from its own git" for such a project shows what is not in git, with the file names, and needs a confirmation. **Check again** re-reads the project after the user has committed and pushed.
-- The engine repeats this check on fresh data and stops if there are changes the user did not confirm. Confirmed changes are kept on this PC and put back by a restore.
+- **Commit first (replaces the confirmation to keep them):** while a project has uncommitted files, emptying its folder and both kinds of archive are unavailable, with a tooltip that says to commit. **Remove rebuildable files** and **Delete completely** stay available. The engine checks this on fresh data. Blocked projects stay fully frozen.
+- **Commit all changes:** asks for a message and commits to the current branch. It never pushes and skips git hooks. Left out: key and `.env` files that git does not ignore, rebuildable folders, and other git folders inside. The project stays uncommitted while any of these remain, and the program says which. Refused during a merge with conflicts and without a branch.
+- **Check again** re-reads the project after the user has committed by hand.
+- **Several projects:** **Commit changes** walks through the selected ones that have uncommitted files, one by one. Each has its own list and message, and can be committed or skipped. Cancel stops the walk; commits already made stay.
+- Ignored files are still kept on this PC and put back by a restore. Archives made earlier with uncommitted files restore as before.
+
+Approaches considered: keeping the confirmation beside the commit button (rejected: the user wants a commit first), and committing key files too (rejected: they would stay in history).
+
+## Progress window (requested by the user)
+
+- Opens when an operation starts: a progress bar for all of it, the current project, operation and step, and a list of every project with its status (waiting, running, done, failed, cancelled).
+- It never closes by itself. **Close** hides it and the work goes on. The status box under the list, with its own bar, opens it again until **Dismiss**.
+- Waiting operations can be cancelled, one or all, and a package rebuild can be stopped. Other started operations can't be cancelled, so files are never left half moved.
+- While commits are confirmed one by one, it opens after the last dialog.
+
+## Description and technologies (requested by the user)
+
+- A project's page shows the description from its own metadata (`package.json`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, `.csproj`), from the file nearest the top. Without one, nothing is shown.
+- Technology tags come from the same files and their dependencies. The list is fixed, in `src/about.mjs`.
+- Both are saved with an archive, so archived projects keep them.
+- Operations on projects already read work while the others are still being read.
 
 ## Finding old, recent, own and other people's projects (requested by the user)
 
@@ -234,5 +253,5 @@ Building the tool does not unload or clean any real project. The user does that 
 - **GitHub archives after a restore** (replaces "archives are kept" for GitHub): once every file is checked and back in the folder, the release and its tag are deleted. If that fails, the project stays restored, the user is told, and it is tried again at the next scan or restore. Archives on this PC are still kept.
 - **Fresh data:** a project is read again when its details or "Free up space" are opened. A `node_modules` without a `package.json` next to it is kept whole, and the details say why.
 - **Archive names:** `<project path>-<time>-<GUID>`, a new GUID for every archive, so projects with similar names and repeated archives never clash. On GitHub the release title is the project path with the first 8 characters of the GUID. Older archives keep their names and restore as before.
-- **Own git, second version** (replaces "use the project's own git" above; the user's idea): `.git` stays in the folder. The project switches to a new branch without history, `emptied-by-projects-manager`, which holds only the note and the restore script. The note names the previous branch. Files git doesn't have go to `extras/`. Restoring reads the files from `.git`, checks each one, puts them back, and only then switches HEAD and the staged state back. So no network or access to the remote is needed, a project without a remote can use it, and only uncommitted files need a confirmation. Trade-off: the git history keeps its disk space (429 MB for all 44 repos in `D:\Work`). A hidden reference protects staged files and detached commits from git's clean-up meanwhile.
+- **Own git, second version** (replaces "use the project's own git" above; the user's idea): `.git` stays in the folder. The project switches to a new branch without history, `emptied-by-projects-manager`, which holds only the note and the restore script. The note names the previous branch. Files git doesn't have go to `extras/`. Restoring reads the files from `.git`, checks each one, puts them back, and only then switches HEAD and the staged state back. So no network or access to the remote is needed, a project without a remote can use it, and uncommitted files must be committed first. Trade-off: the git history keeps its disk space (429 MB for all 44 repos in `D:\Work`). A hidden reference protects staged files and detached commits from git's clean-up meanwhile.
 - **Time stamps after every restore:** git is asked to refresh the time stamps it keeps for each file. Without this, editors can show all restored files as changed.

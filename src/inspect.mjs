@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { exists, git, gitText, hashFile, native, pool } from './util.mjs';
+import { about } from './about.mjs';
 import { isManifest, isSecret, parseRemote, rebuildable, secretGlobs } from './rules.mjs';
 
 const skipNames = new Set(['node_modules', 'bin', 'obj', 'venv', '__pycache__', '$recycle.bin', 'system volume information']);
@@ -106,6 +107,7 @@ export async function inspect(dir) {
     secrets: secrets.sort(), parts: parts.sort(), git: repos.includes(''), remotes: [], remote: '', account: '', dirty: 0, changes: [], unpushed: 0, stashes: 0, linked: null, leaked: [], gitWhy: null };
   for (const repo of repos) await inspectGit(native(dir, repo), dir, info, repo);
   if (info.git && !info.gitWhy) info.gitWhy = repos.length > 1 ? 'It has other git folders inside.' : submodules ? 'It uses git submodules.' : null;
+  Object.assign(info, await about(dir, info.parts));
   return info;
 }
 
