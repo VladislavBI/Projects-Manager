@@ -4,7 +4,7 @@
   const wait = ms => new Promise(r => setTimeout(r, ms));
   let n = 0;
   // path, code MB, rebuildable [[folder, MB]], last used, extras
-  const p = (path, code, air, used, x = {}) => ({ id: 'p' + ++n, path, code, air, used, git: true, work: false, dirty: 0, unpushed: 0,
+  const p = (path, code, air, used, x = {}) => ({ id: 'p' + ++n, path, code, air, used, description: '', tech: x.rebuild?.startsWith('dotnet') ? ['.NET'] : x.rebuild?.startsWith('pip') ? ['Python'] : ['Node.js'], git: true, work: false, dirty: 0, unpushed: 0,
     remote: '', secrets: [], rebuild: 'npm install', status: 'loaded', lock: null, // lock: null = default rule, or the user's own 'blocked' / 'open'
     ...x });
   const state = {
@@ -25,7 +25,7 @@
       p('Pet/FinAdvisor', 20, [['bin', 55], ['obj', 17]], '2024-11-26', { dirty: 348, remote: 'github.com/VladislavBI', rebuild: 'dotnet restore' }),
       p('Pet/InvestTracker', 2, [['bin', 50], ['obj', 21]], '2026-01-25', { remote: 'github.com/VladislavBI', linked: 'Pet/InvestTracker-worktree', rebuild: 'dotnet restore' }),
       p('learn/microservices/eShop-reference', 42, [['obj', 6]], '2025-04-10', { remote: 'github.com/dotnet', rebuild: 'dotnet restore' }),
-      p('Mini-Saas/rss-ai', 4, [['node_modules', 38]], '2026-09-29', { remote: 'github.com/VladislavBI', secrets: ['.env'] }),
+      p('Mini-Saas/rss-ai', 4, [['node_modules', 38]], '2026-09-29', { description: 'Reads RSS feeds and summarises them', tech: ['Node.js', 'TypeScript', 'React'], remote: 'github.com/VladislavBI', secrets: ['.env'] }),
       p('learn/Angular library/library-app', 1, [['node_modules', 237], ['.angular', 18]], '2025-04-17', { dirty: 24, status: 'unloaded', place: 'github', repo: 'my-archive', archive: 1, when: '2026-12-20' }),
       p('Mini-Saas/claude-code-manager', 53, [['node_modules', 90]], '2026-12-27', { remote: 'github.com/VladislavBI' }),
       p('learn/FullProjectTrain', 4, [['bin', 60], ['obj', 29]], '2026-12-21', { dirty: 1, unpushed: 3, remote: 'github.com/VladislavBI', rebuild: 'dotnet restore' }),
@@ -44,6 +44,7 @@
     local: ['Listing files to keep', 'Compressing', 'Checking the archive', 'Saving to this PC', 'Freeing space'],
     loadGit: ['Reading files from its git history', 'Checking every file', 'Switching back'],
     delete: ['Checking the folder', 'Deleting'],
+    commit: ['Committing'],
     rebuild: ['Running {cmd}', 'Downloading packages', 'Finishing'],
     load: ['Getting the archive', 'Checking the archive', 'Restoring files'],
   };
@@ -73,7 +74,7 @@
     setLock: async (id, lock) => { find(id).lock = lock; },
     // op: rebuild | git | clean | github | local | load. Rejects with a readable message.
     run: async (id, op, opts, onStep) => {
-      if (op === 'git' && !opts.okUncommitted && find(id).dirty) throw new Error('This project has changes that are not in its git yet. Nothing was removed.');
+      if (['git', 'github', 'local'].includes(op) && find(id).dirty) throw new Error('Commit your changes first. Nothing was removed.');
       const x = find(id), list = steps[op === 'load' && x.place === 'git' ? 'loadGit' : op];
       if (view(x).blocked) throw new Error('This project is blocked. Unblock it first. Nothing was changed.');
       for (let i = 0; i < list.length; i++) {
@@ -81,6 +82,7 @@
         onStep(list[i].replace('{cmd}', x.rebuild), (i + .5) / list.length); await wait(650);
         if (x.fails && ['git', 'github', 'local'].includes(op) && i === list.length - 1) { x.fails = false; throw new Error('A program has a file open in this folder. Close it and try again. Nothing was removed.'); }
       }
+      if (op === 'commit') { x.dirty = 0; return { left: [] }; }
       if (op === 'delete') { state.projects.splice(state.projects.indexOf(x), 1); return {}; }
       if (op === 'rebuild') {
         if (x.rebuildFails) { x.rebuildFails = false; throw Object.assign(new Error('npm install did not finish. Your code is unchanged.'), { log: 'npm error code E404\nnpm error 404 Not Found: old-package@1.2.3\nnpm error A package this project needs is no longer available.' }); }

@@ -13,7 +13,7 @@ export async function world(t, opts = {}) {
   await fs.mkdir(root);
   t.after(() => fs.rm(base, { recursive: true, force: true, maxRetries: 5 }));
   await fs.writeFile(settingsFile, JSON.stringify({ root, myGits: ['github.com/me', path.join(base, 'mine').replaceAll('\\', '/')], workPaths: [path.join(root, 'company')] }));
-  const github = fakeGitHub(path.join(base, 'hub')), make = async o => { const e = new Engine({ settingsFile, github, ...o }); await e.open(); await e.getState(); return e; };
+  const github = fakeGitHub(path.join(base, 'hub')), make = async o => { const e = new Engine({ settingsFile, github, keepsUncommitted: true, ...o }); await e.open(); await e.getState(); return e; };
   return { base, root, settingsFile, github, make, engine: opts.lazy ? null : await make(opts) };
 }
 export function fakeGitHub(dir) {

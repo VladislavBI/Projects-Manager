@@ -7,7 +7,7 @@ import { git, keep, put, richRepo, staged, stale, world } from './helpers.mjs';
 
 for (const op of ['local', 'github', 'git']) test(`${op}: everything comes back exactly`, async t => {
   const w = await world(t, { lazy: true }), r = await richRepo(w, 'app one'), e = await w.make();
-  const status = r.status(), refs = r.refs(), before = await keep(r.dir), index = staged(r.dir), changed = stale(r.dir), opts = { repo: { name: 'arch' }, okUncommitted: true };
+  const status = r.status(), refs = r.refs(), before = await keep(r.dir), index = staged(r.dir), changed = stale(r.dir), opts = { repo: { name: 'arch' } };
   await e.setWork('app one', false);
   await e.run('app one', op, opts);
   assert.deepEqual((await fs.readdir(r.dir)).sort(), [...op === 'git' ? ['.git'] : [], 'ARCHIVED.txt', 'restore.cmd']);

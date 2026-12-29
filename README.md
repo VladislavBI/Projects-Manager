@@ -18,6 +18,8 @@ Frees disk space from projects you are not using, and brings them back when you 
 | Remove rebuildable files only | All of your code | Rebuild packages |
 | Delete completely | Nothing | It doesn't. You type the project name to confirm |
 
+A project with uncommitted files can't be emptied or archived until they are committed. **Commit all changes** does that without pushing, and leaves out key files that git doesn't ignore. Removing rebuildable files and deleting stay available.
+
 A blocked project can't be changed, archived or restored until you unblock it. Projects from gits that are not in **Settings > My git accounts** start blocked.
 
 ## Where things are kept
