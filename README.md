@@ -16,7 +16,6 @@ Frees disk space from projects you are not using, and brings them back when you 
 | Archive to GitHub | A restore script and a note | Downloaded from the archive repo you chose |
 | Archive on this PC | A restore script and a note | Unpacked from the local store |
 | Remove rebuildable files only | All of your code | Rebuild packages |
-| Delete completely | Nothing | It doesn't. You type the project name to confirm |
 
 A project with uncommitted files can't be emptied or archived until they are committed. **Commit all changes** does that without pushing, and leaves out key files that git doesn't ignore. Removing rebuildable files and deleting stay available.
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
 <title>Projects Manager</title>
 <link rel="icon" href="assets/app-icon.png">
 <link rel="stylesheet" href="style.css">
@@ -14,10 +14,9 @@
 <header class="topbar">
   <div class="brand"><img src="assets/app-icon.png" alt="" width="40" height="40"><b>Project Manager</b></div>
   <div class="blk"><small>Work folder</small><b class="root" id="root"></b></div>
-  <div class="blk grow"><small>Space that can be rebuilt</small><b id="headline"></b>
+  <div class="blk grow"><small>Space that can be rebuilt · <span id="scanned">Last scanned just now</span></small><b id="headline"></b>
     <div class="bar total" id="totalbar" role="img"></div>
     <p class="legend"><span id="lgCode"></span><span id="lgHeld"></span><span id="lgFreed"></span></p></div>
-  <div class="blk"><b id="scanned">Last scanned just now</b></div>
   <div class="tools">
     <button data-act="rescan"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><path d="M7 10h4l1.5 1.5H17V16H7z"/><path d="M2 13h20"/></svg>Rescan</button>
     <span class="sep"></span>
@@ -28,11 +27,23 @@
   </div>
 </header>
 <section class="welcome">
+  <svg class="art" viewBox="0 0 360 260" role="img" aria-label="Project folders being packed into a small box">
+    <defs><pattern id="stripes" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect class="airbg" width="10" height="10"/><rect class="amber" width="4" height="10"/></pattern></defs>
+    <ellipse class="floor" cx="180" cy="236" rx="150" ry="14"/>
+    <g transform="translate(34 46) rotate(-14)"><path class="pine" d="M0 12a8 8 0 0 1 8-8h26l10 10h46a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z"/><rect class="sheet pine-edge" y="24" width="98" height="50" rx="8"/></g>
+    <g transform="translate(228 30) rotate(12)"><path class="amber" d="M0 12a8 8 0 0 1 8-8h26l10 10h46a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z"/><rect class="sheet amber-edge" y="24" width="98" height="50" rx="8"/></g>
+    <g transform="translate(132 8) rotate(-3)"><path class="pine" d="M0 12a8 8 0 0 1 8-8h26l10 10h46a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z"/><rect class="sheet pine-edge" y="24" width="98" height="50" rx="8"/></g>
+    <path class="arrow" d="M180 100v26m-10-10 10 10 10-10"/>
+    <path class="pine lid" d="M98 148h164l-20-20H118z"/>
+    <rect class="pine" x="98" y="148" width="164" height="84" rx="10"/>
+    <rect class="sheet" x="160" y="166" width="40" height="12" rx="6"/>
+    <rect x="120" y="196" width="120" height="14" rx="4" fill="url(#stripes)"/>
+  </svg>
   <h1>Choose the folder that holds your projects</h1>
   <p id="missingRoot" class="note ask" role="status" hidden></p>
-  <p>Pick the folder where you keep your projects, for example <b>D:\Work</b>. Projects Manager finds the projects inside it and shows how much space each one takes.</p>
-  <p>Choosing a folder doesn’t change or remove any project. You can pick another one later.</p>
-  <button data-act="changeRoot" class="main">Choose folder</button>
+  <p>Projects Manager finds the projects inside it and shows how much space each one takes. For example <b>D:\Work</b>.</p>
+  <button data-act="changeRoot" class="main"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/></svg>Choose folder</button>
+  <p class="small">Choosing a folder doesn’t change or remove any project. You can pick another one later.</p>
 </section>
 <div class="spin" role="status"><i></i><p>Looking through your projects…</p></div>
 <main class="app">
@@ -47,6 +58,7 @@
         <label>Sort <select id="sort"><option value="size">Largest first</option><option value="recent">Recently used first</option><option value="old">Longest unused first</option><option value="name">Name</option></select></label>
         <label>Owner <select id="owner"><option value="">Any owner</option><option value="mine">Mine</option><option value="other">Not mine</option><option value="work">Work (no upload)</option><option value="none">No online git</option></select></label>
         <label>Git <select id="git"><option value="">Any</option><option value="nogit">No git</option><option value="with">Uncommitted changes</option><option value="unpushed">Unpushed commits</option></select></label>
+        <label>Rebuildable files <select id="air"><option value="">Any</option><option value="with">With</option><option value="without">Without</option></select></label>
       </div>
     </div>
     <label class="pick"><input type="checkbox" id="pickall"><span id="pickcount">Select all shown</span></label>

@@ -9,7 +9,8 @@
     ...x });
   const state = {
     sample: true, root: 'D:\\Work', user: 'VladislavBI',
-    settings: { repo: null, store: 'D:\\Work\\_archive-store', workPaths: ['D:\\Work\\Develop'], myGits: ['github.com/VladislavBI'] },
+    editors: [{ id: 'vscode', name: 'VS Code' }, { id: 'cursor', name: 'Cursor' }, { id: 'rider', name: 'Rider' }],
+    settings: { editor: 'vscode', repo: null, store: 'D:\\Work\\_archive-store', workPaths: ['D:\\Work\\Develop'], myGits: ['github.com/VladislavBI'] },
     repos: [{ name: 'AiDevOpsAssistant', public: false }, { name: 'claude-token-monitor', public: false }, { name: 'itsimple', public: false }, { name: 'Training', public: true }],
     projects: [
       p('Develop/Opinov/EndToEndPlatform', 92, [['bin', 690], ['obj', 160], ['node_modules', 410]], '2025-04-30', { work: true, unpushed: 17, remote: 'dev.azure.com/LeasingD365', secrets: ['.env', 'frontend/.env', 'backend/LeasingE2E.API/lease-e2e-key.pem'], rebuild: 'dotnet restore' }),
@@ -68,6 +69,7 @@
     openArchive: async () => 'In the real app this opens the archive’s page on GitHub.',
     openRemote: async () => 'In the real app this opens the project on GitHub.',
     openProject: async () => 'In the real app this opens the project’s folder in Explorer.',
+    openEditor: async () => 'In the real app this opens the project in your editor.',
     openStore: async () => 'In the real app this opens the folder in Explorer.',
     saveSettings: async s => { Object.assign(state.settings, s); },
     setWork: async (id, work) => { find(id).work = work; },

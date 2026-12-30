@@ -1,3 +1,5 @@
+@font-face{font-family:"PM Display";src:url(fonts/bricolage-grotesque-latin-wght-normal.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"PM Text";src:url(fonts/figtree-latin-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap}
 :root{color-scheme:light dark;
 --bg:#eef1f0;--panel:#fbfcfb;--ink:#17211f;--dim:#586662;--line:#d2d9d6;--code:#1f5c50;--air:#d98a1f;--airbg:#f6e3c4;
 --act:#1f5c50;--actink:#fff;--bad:#a92e22;--badbg:#f9e4e0;--work:#5a3f92;--workbg:#e9e2f6;--ask:#7d4d00;--askbg:#f8e8c9;
@@ -14,21 +16,23 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Var
 .root,code,.size,.psize{font-family:"Cascadia Mono",Consolas,monospace}
 .dim{color:var(--dim)}
 /* top bar: always dark */
-.topbar{flex:none;display:flex;flex-wrap:wrap;align-items:stretch;background:#0e2a2d;color:#fff;min-height:72px}
-.brand{display:flex;align-items:center;gap:12px;padding:8px 22px}.brand b{font:600 20px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif}
-.blk{display:flex;flex-direction:column;justify-content:center;gap:1px;padding:8px 22px;border-left:1px solid #2c4a4d;min-width:0}
-.blk.grow{flex:1 1 280px}.blk small{font-size:12px;color:#a9c4c0}.blk b{font-size:15px;font-weight:600}
-.root{overflow-wrap:anywhere}
+.topbar{flex:none;display:flex;align-items:stretch;background:#0e2a2d;color:#fff;min-height:72px}
+.brand{display:flex;align-items:center;gap:10px;padding:8px 14px;white-space:nowrap}.brand b{font:600 20px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.blk{display:flex;flex-direction:column;justify-content:center;gap:1px;padding:8px 14px;border-left:1px solid #2c4a4d;min-width:0}
+.blk.grow{flex:1 1 0;overflow:hidden}.blk small{font-size:12px;color:#a9c4c0}.blk b{font-size:15px;font-weight:600}
+.root{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{display:flex;height:10px;border-radius:3px;overflow:hidden}.bar i{display:block;height:100%}
 .bar.total{height:6px;margin-top:3px;background:#1f7a6a}
 .bar.thick{height:16px;border-radius:4px;background:var(--line)}
 .code{background:var(--code)}
 .air{background:repeating-linear-gradient(-45deg,var(--air) 0 3px,var(--airbg) 3px 7px)}
-.legend{display:flex;gap:0 16px;flex-wrap:wrap;margin:2px 0 0;font-size:12px;color:#a9c4c0}.legend b{color:#fff;font-size:12px}
-.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 16px;margin-left:auto}
+.legend{display:flex;gap:0 16px;white-space:nowrap;margin:2px 0 0;font-size:12px;color:#a9c4c0}.legend b{color:#fff;font-size:12px}
+.tools{display:flex;align-items:center;gap:6px;padding:8px 12px;margin-left:auto}
 .zoom{display:inline-flex;gap:2px}.zoom button{min-height:36px;min-width:36px;padding:6px 8px;font-weight:600}#zoomLabel{min-width:56px}
 .tools .sep{width:1px;align-self:stretch;background:#2c4a4d;margin:6px 4px}
-.tools button{background:var(--panel);color:var(--ink);border-color:#c5cfcb}
+.tools button{padding-left:11px;padding-right:11px;background:var(--panel);color:var(--ink);border-color:#c5cfcb}
+/* one row; only a narrow window wraps it */
+@media(max-width:1100px){.topbar,.tools{flex-wrap:wrap}.blk.grow{flex-basis:280px}.legend{flex-wrap:wrap}}
 /* buttons */
 button,input,select{font:inherit;color:inherit;border:1px solid var(--btnline);background:var(--panel);border-radius:6px;padding:6px 14px;min-height:36px}
 button{cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px}button:hover{border-color:var(--dim)}
@@ -36,7 +40,8 @@ button.main{background:var(--act);border-color:var(--act);color:var(--actink);fo
 button.big{min-height:52px;font-size:17px;padding:8px 24px}button.big .ic{width:24px;height:24px}
 button.danger{background:var(--bad);border-color:var(--bad);color:var(--panel)}
 button.link{border:0;background:none;padding:0 4px;min-height:0;color:var(--act);text-decoration:underline;font-size:13px}
-button:disabled{opacity:.5;cursor:not-allowed}
+button:disabled,button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+button.del{color:var(--bad)}button.del:not([aria-disabled=true]):hover{border-color:var(--bad)}.arow .ic.lead.bad{background:none}
 [data-tip]{position:relative}
 [data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip)/"";position:absolute;z-index:2;right:0;top:calc(100% + 6px);width:250px;padding:8px 10px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:400;line-height:1.35;text-align:left;white-space:normal;pointer-events:none}
 :focus-visible{outline:2px solid var(--act);outline-offset:2px}
@@ -119,9 +124,19 @@ details{flex-basis:100%}summary{cursor:pointer}pre{margin:8px 0 0;white-space:pr
 .loading .spin{display:block;flex:1}.loading .tools{visibility:hidden}.loading .app,.loading #stale{display:none}
 .loading.first .blk,.loading.first .legend{visibility:hidden}
 .empty-start .app,.empty-start .blk,.empty-start .tools{display:none}
-.welcome{display:none;max-width:1160px;margin:auto;padding:24px;overflow:auto}.welcome p{max-width:62ch}.welcome button{margin-top:8px}
-.welcome h1{font:600 clamp(26px,4vw,40px)/1.15 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.02em}
-.empty-start:not(.loading) .welcome{display:block}
+/* first start: its own fonts, everything in the middle of the window */
+.welcome{display:none;flex-direction:column;align-items:center;overflow:auto;text-align:center;padding:32px 24px;font:17px/1.55 "PM Text","Segoe UI",system-ui,sans-serif}
+/* auto margins centre it, and unlike justify-content they never cut off the top of a small window */
+.welcome>:first-child{margin-top:auto}.welcome>:last-child{margin-bottom:auto}
+.empty-start:not(.loading) .welcome{display:flex;flex:1;min-height:0}
+.welcome h1{font:700 clamp(30px,5vw,46px)/1.1 "PM Display","Segoe UI",sans-serif;letter-spacing:-.02em;max-width:18ch;margin:28px 0 0;text-wrap:balance}
+.welcome p{max-width:56ch;margin-top:18px;margin-bottom:0;text-wrap:pretty;overflow-wrap:anywhere}.welcome .note{display:block;margin-top:20px}
+.welcome button{margin-top:28px;min-height:52px;padding:8px 30px;border-radius:10px;font-size:18px;flex:none}.welcome button .ic{width:22px;height:22px}
+.welcome .small{font-size:14.5px;color:var(--dim)}
+.art{width:min(360px,100%);height:auto;flex:none}
+.art .pine{fill:var(--code)}.art .amber{fill:var(--air)}.art .airbg{fill:var(--airbg)}.art .floor{fill:var(--line)}.art .sheet{fill:var(--panel)}.art .lid{opacity:.55}
+.art .pine-edge{stroke:var(--code);stroke-width:3}.art .amber-edge{stroke:var(--air);stroke-width:3}
+.art .arrow{fill:none;stroke:var(--ink);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
 /* dialogs */
 dialog{width:min(600px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:24px;overflow-wrap:anywhere}
 dialog::backdrop{background:#0b1210a0}

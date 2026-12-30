@@ -30,6 +30,7 @@ const methods = {
   archiveUrl: id => engine.archiveUrl(id),
   repoUrl: name => engine.repoUrl(name),
   folder: id => engine.folder(id),
+  editorFor: async id => ({ dir: await engine.folder(id), ...engine.editor() }),
   remote: async id => (await engine.snapshot()).projects.find(p => p.id === id)?.remote ?? '',
   stop: id => engine.stop(id),
   busy: () => engine.running > 0,

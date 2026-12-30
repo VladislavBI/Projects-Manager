@@ -11,5 +11,5 @@ if (window.bridge) (() => {
   window.api = {
     run: async (id, op, opts, onStep) => { const job = ++n; steps.set(job, onStep); try { return await call('run', id, op, opts, job); } finally { steps.delete(job); } },
   };
-  for (const m of ['getState', 'snapshot', 'prioritize', 'rescan', 'check', 'addFolder', 'openStore', 'openProject', 'openArchive', 'openRepo', 'openRemote', 'saveSettings', 'setWork', 'setLock', 'stop', 'changeRoot', 'zoom']) window.api[m] = (...a) => call(m, ...a);
+  for (const m of ['getState', 'snapshot', 'prioritize', 'rescan', 'check', 'addFolder', 'openStore', 'openProject', 'openEditor', 'openArchive', 'openRepo', 'openRemote', 'saveSettings', 'setWork', 'setLock', 'stop', 'changeRoot', 'zoom']) window.api[m] = (...a) => call(m, ...a);
 })();
