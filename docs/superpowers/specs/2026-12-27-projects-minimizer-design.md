@@ -255,3 +255,12 @@ Building the tool does not unload or clean any real project. The user does that 
 - **Archive names:** `<project path>-<time>-<GUID>`, a new GUID for every archive, so projects with similar names and repeated archives never clash. On GitHub the release title is the project path with the first 8 characters of the GUID. Older archives keep their names and restore as before.
 - **Own git, second version** (replaces "use the project's own git" above; the user's idea): `.git` stays in the folder. The project switches to a new branch without history, `emptied-by-projects-manager`, which holds only the note and the restore script. The note names the previous branch. Files git doesn't have go to `extras/`. Restoring reads the files from `.git`, checks each one, puts them back, and only then switches HEAD and the staged state back. So no network or access to the remote is needed, a project without a remote can use it, and uncommitted files must be committed first. Trade-off: the git history keeps its disk space (429 MB for all 44 repos in `D:\Work`). A hidden reference protects staged files and detached commits from git's clean-up meanwhile.
 - **Time stamps after every restore:** git is asked to refresh the time stamps it keeps for each file. Without this, editors can show all restored files as changed.
+
+## Startup window, Delete, editors, rebuildable filter (requested by the user)
+
+- **First start** is centred, with its own drawing and fonts (Bricolage Grotesque and Figtree, bundled in `public/fonts`). Other screens keep Segoe UI.
+- **Delete** is a row on every project page and no longer part of "Free up space". It is turned off, with the reason, for blocked, archived, shared-git and unreadable projects. The name is still typed to confirm.
+- **Open in editor:** editors found on this PC (Windows only for now) can be chosen in Settings, VS Code first. The page sends only a project id; the program picks the path and starts it without a shell.
+- **Rebuildable files** filter: Any, With, Without.
+- **By folder** is the view shown at the first start. The choice between By folder and List is remembered.
+- **Sorting by folder:** a folder's own projects come first, then its subfolders. Both follow the chosen sort. A folder counts its total size, or its newest work, among the projects shown.

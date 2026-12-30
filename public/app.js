@@ -14,7 +14,7 @@ const ownChoice = p => !p.git || p.work; // the user picks these personally, not
 const canRebuild = p => p.packagesMissing && p.status === 'loaded' && !p.blocked;
 const onDisk = p => p.status === 'unloaded' ? { code: p.place === 'git' ? p.history ?? 0 : 0, air: 0 } : { code: p.code, air: airOf(p) };
 
-let S, filter = 'all', freed = 0, order = []; // order stays put while projects change size, so results don't jump away
+let S, filter = 'all', freed = 0, order = [], sortedBy = new Map(); // order stays put while projects change size, so results don't jump away
 const busy = new Map(), notes = new Map();
 const filters = { all: ['All', () => true], unblocked: ['Unblocked', p => !p.pending && !p.blocked], blocked: ['Blocked', p => !p.pending && p.blocked], unloaded: ['Archived', p => p.status === 'unloaded'] };
 // "Last used" is the newest change to the project's own files. Months are calendar months.
@@ -24,6 +24,10 @@ const ageOk = (p, age) => !age || (age === 'recent' ? p.used >= new Date(Date.no
 const gitOk = (p, g) => !g || (g === 'nogit' ? !p.git : p.status === 'loaded' && !!p.git && (g === 'with' ? p.dirty > 0 : p.unpushed > 0));
 // No owner: no git at all, or a git that was never connected to an online repo.
 const ownerOk = (p, owner) => !owner || (owner === 'work' ? !!p.work : owner === (!p.remote ? 'none' : p.foreign ? 'other' : 'mine'));
+const airOk = (p, air) => !air || (onDisk(p).air > 0) === (air === 'with');
+// Why a project can't be deleted, the same rules as the engine's. Empty when it can.
+const noDelete = p => p.blocked ? 'Unblock it first. A blocked project can’t be deleted.' : p.status !== 'loaded' ? 'Restore it first. An archived project can’t be deleted.'
+  : p.error || (p.linked ? `It shares git data with ${nameOf({ path: p.linked })}, so its folder can’t be deleted.` : '');
 const ICON = {
   folder: 'M3 6h6l2 2h10v12H3z', archive: 'M4 10v9h16v-9M3 4h18v5H3z|M12 11v6m-3-3 3 3 3-3', restore: 'M4 10v9h16v-9M3 4h18v5H3z|M12 17v-6m-3 3 3-3 3 3',
   clean: 'm5 17 8-8 6 6-7 7H7z|m13 9 4-5 5 5-4 5m-7-1 6 6M4 4v5m-2.5-2.5h5m4-4v3m-1.5-1.5h3', refresh: 'M20 6v5h-5M4 18v-5h5M5 9a7.5 7.5 0 0 1 12-4l3 6M19 15A7.5 7.5 0 0 1 7 19l-3-6',
@@ -33,14 +37,15 @@ const ICON = {
   git: 'M8 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M8 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M20 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z|M6 7v10M18 10c0 5-8 3-12 7',
   settings: 'm10 3-.8 2.8-2.2 1.3-2.8-.7-2 3.4 2.1 2v2l-2.1 2 2 3.4 2.8-.7 2.2 1.3.8 2.2h4l.8-2.2 2.2-1.3 2.8.7 2-3.4-2.1-2v-2l2.1-2-2-3.4-2.8.7-2.2-1.3L14 3z|M15 12.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   shield: 'M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z|M9.5 11h5v4h-5z|M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11',
+  code: 'm8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
   github: 'M9 19c-4 1.3-4-2-6-2.5m12 4.5v-3.2a2.8 2.8 0 0 0-.8-2.2c2.7-.3 5.5-1.3 5.5-6a4.7 4.7 0 0 0-1.3-3.2 4.4 4.4 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.3 2.8 5.3 3.1 5.3 3.1a4.4 4.4 0 0 0-.1 3.2A4.7 4.7 0 0 0 3.9 9.5c0 4.6 2.8 5.7 5.5 6a2.8 2.8 0 0 0-.8 2.2V21',
   pc: 'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 14h18M7 17h.1', gitempty: 'M3 6h6l2 2h10v12H3z|M7 14h10',
 };
 const ic = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n].split('|').map(d => `<path d="${d}"/>`).join('')}</svg>`;
-const wayIcon = { git: 'gitempty', github: 'archive', local: 'pc', clean: 'clean', delete: 'trash' };
+const wayIcon = { git: 'gitempty', github: 'archive', local: 'pc', clean: 'clean' };
 const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
 let listLimit = 40, lastKey = '', poll = 0, sentKey = '', more = null;
-let cur = null, view = store('pm.view') === 'folder' ? 'folder' : 'list', scannedAt = Date.now();
+let cur = null, view = store('pm.view') === 'list' ? 'list' : 'folder', scannedAt = Date.now();
 const unfolded = new Set(), groupIds = new Map(); // unfolded tree folders, and the project ids each folder row stands for
 const ago = d => { const n = Math.floor((Date.now() - new Date(d + 'T00:00')) / 864e5); return n < 1 ? 'today' : n < 2 ? 'yesterday' : n < 60 ? `${n} days ago` : n < 730 ? `${Math.floor(n / 30.44)} months ago` : `${Math.floor(n / 365.25)} years ago`; };
 const sel = new Set();
@@ -93,6 +98,15 @@ function resort() {
   const size = p => onDisk(p).code + onDisk(p).air;
   const by = { size: (a, b) => size(b) - size(a), old: (a, b) => a.used.localeCompare(b.used), recent: (a, b) => b.used.localeCompare(a.used), name: (a, b) => nameOf(a).localeCompare(nameOf(b)) }[$('#sort').value];
   order = [...S.projects].sort(by).map(p => p.id);
+  sortedBy = new Map(S.projects.map(p => [p.id, { size: size(p), used: p.used }]));
+}
+// Folders are sorted too: by everything in them, or by their newest work. Values are kept from the last sort, so folders don't jump either.
+function folderSort(under) {
+  const total = n => under(n).reduce((s, p) => s + (sortedBy.get(p.id)?.size ?? 0), 0);
+  const newest = n => under(n).reduce((m, p) => { const u = sortedBy.get(p.id)?.used ?? ''; return u > m ? u : m; }, '');
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const by = { size: (a, b) => total(b) - total(a), old: (a, b) => newest(a).localeCompare(newest(b)), recent: (a, b) => newest(b).localeCompare(newest(a)), name: byName }[$('#sort').value];
+  return (a, b) => by(a, b) || byName(a, b);
 }
 
 const tips = {
@@ -141,11 +155,11 @@ function render() {
   const held = S.projects.filter(p => p.blocked).reduce((s, p) => s + onDisk(p).air, 0);
   $('#lgHeld').innerHTML = held ? `<b>${mb(held)}</b> in blocked projects` : '';
   $('#lgFreed').innerHTML = freed ? `<b>${mb(freed)}</b> freed just now` : '';
-  const age = $('#age').value, owner = $('#owner').value, git = $('#git').value, base = S.projects.filter(p => p.pending ? !(age || owner || git) : ageOk(p, age) && ownerOk(p, owner) && gitOk(p, git));
+  const age = $('#age').value, owner = $('#owner').value, git = $('#git').value, air = $('#air').value, base = S.projects.filter(p => p.pending ? !(age || owner || git || air) : ageOk(p, age) && ownerOk(p, owner) && gitOk(p, git) && airOk(p, air));
   // Each option says how many projects it would show.
-  const counters = { age: v => S.projects.filter(p => !p.pending && ageOk(p, v)).length, owner: v => S.projects.filter(p => !p.pending && ownerOk(p, v)).length, git: v => S.projects.filter(p => !p.pending && gitOk(p, v)).length };
+  const counters = { age: v => S.projects.filter(p => !p.pending && ageOk(p, v)).length, owner: v => S.projects.filter(p => !p.pending && ownerOk(p, v)).length, git: v => S.projects.filter(p => !p.pending && gitOk(p, v)).length, air: v => S.projects.filter(p => !p.pending && airOk(p, v)).length };
   for (const id in counters) for (const o of $('#' + id).options) if (o.value) o.textContent = `${o.dataset.t ??= o.textContent} (${counters[id](o.value)})`;
-  const nf = [age, owner, git].filter(Boolean).length;
+  const nf = [age, owner, git, air].filter(Boolean).length;
   $('#ftitle').textContent = nf ? `Filters · ${nf}` : 'Filters';
   const old = S.projects.filter(p => p.status === 'loaded' && ageOk(p, '6'));
   $('#stale').hidden = !old.length || age === '6';
@@ -155,7 +169,7 @@ function render() {
   const shown = base.filter(filters[filter][1]).filter(p => p.path.toLowerCase().includes(q)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   $('#reset').hidden = !(q || nf || filter !== 'all');
   shownIds = shown.map(p => p.id);
-  const key0 = [filter, q, age, owner, git, $('#sort').value, view].join('|'); if (key0 !== lastKey) { listLimit = 40; lastKey = key0; }
+  const key0 = [filter, q, age, owner, git, air, $('#sort').value, view].join('|'); if (key0 !== lastKey) { listLimit = 40; lastKey = key0; }
   if (!cur || !S.projects.some(p => p.id === cur)) cur = shownIds[0] ?? S.projects[0]?.id ?? null;
   const a = document.activeElement, key = a?.dataset?.act && a.dataset.id ? [a.dataset.act, a.dataset.id] : null, ls = $('#list').scrollTop;
   paint('#list', listHtml(shown, q) || `<div class="empty">${q || nf ? 'No project matches these filters.' : filter === 'unblocked' ? 'Every project is blocked.' : filter === 'unloaded' ? 'Nothing is archived yet.' : filter === 'blocked' ? 'No project is blocked.' : 'No projects found.'}</div>`);
@@ -172,8 +186,8 @@ function renderSelection() {
   const k = picked(), ps = k.all.filter(p => p.status === 'loaded'), box = $('#selsum');
   box.hidden = !ps.length; if (!ps.length) return;
   const disk = ps.reduce((s, p) => s + p.code + airOf(p), 0), air = ps.reduce((s, p) => s + airOf(p), 0);
-  // The most each project can give back with a way that keeps it restorable (everything but delete).
-  const most = ps.filter(p => !p.blocked).reduce((s, p) => s + Math.max(0, ...choices(p).filter(c => !c.why && c.op !== 'delete').map(c => c.frees)), 0);
+  // The most each project can give back with a way that keeps it restorable.
+  const most = ps.filter(p => !p.blocked).reduce((s, p) => s + Math.max(0, ...choices(p).filter(c => !c.why).map(c => c.frees)), 0);
   const blocked = ps.filter(p => p.blocked).length, waiting = S.projects.filter(p => p.pending && sel.has(p.id)).length;
   box.innerHTML = `<h2>${ic('check')}${plural(k.all.length, 'project')} selected</h2>
     <div class="bar thick" role="img" aria-label="${mb(air)} of ${mb(disk)} can be rebuilt"><i class="code" style="width:${disk ? (disk - air) / disk * 100 : 100}%"></i><i class="air" style="width:${disk ? air / disk * 100 : 0}%"></i></div>
@@ -215,6 +229,8 @@ function listHtml(shown, q) {
   const root = { kids: new Map(), projs: [] };
   for (const p of shown) { let n = root; for (const part of dirOf(p).split('/').filter(Boolean)) { if (!n.kids.has(part)) n.kids.set(part, { name: part, kids: new Map(), projs: [] }); n = n.kids.get(part); } n.projs.push(p); }
   const under = n => [...n.projs, ...[...n.kids.values()].flatMap(under)];
+  // A folder's own projects come first, then its subfolders, each group in the chosen order.
+  const bySort = folderSort(under), folders = n => [...n.kids.values()].sort(bySort);
   let html = root.projs.map(p => projectRow(p, 10)).join('');
   const walk = (n, depth, base) => {
     let label = n.name, path = base ? `${base}/${n.name}` : n.name;
@@ -224,9 +240,9 @@ function listHtml(shown, q) {
     html += `<div class="ghead" style="padding-left:${pad}px"><input type="checkbox" data-act="selGroup" data-key="${esc(path)}" aria-label="Select all in ${esc(label)}" ${wait ? `disabled title="Still reading ${plural(wait, 'project')} in this folder"` : ''}>
       <button class="gbtn" data-act="fold" data-key="${esc(path)}" aria-expanded="${!!open}">${ic('chevron', 'chev')}${ic('folder', 'pico')}<b>${esc(label)}/</b><span class="gn">${plural(all.length, 'project')}${wait ? ` · reading ${wait}` : ''}</span></button>
       <span class="psize" ${wait ? `title="Still reading ${plural(wait, 'project')} in this folder"` : ''}>${wait ? '…' : mb(all.reduce((s, p) => s + sizeOf(p), 0))}</span></div>`;
-    if (open) { html += n.projs.map(p => projectRow(p, pad + 22)).join(''); for (const k of n.kids.values()) walk(k, depth + 1, path); }
+    if (open) { html += n.projs.map(p => projectRow(p, pad + 22)).join(''); for (const k of folders(n)) walk(k, depth + 1, path); }
   };
-  for (const k of root.kids.values()) walk(k, 0, '');
+  for (const k of folders(root)) walk(k, 0, '');
   return html;
 }
 
@@ -269,12 +285,15 @@ function detailHtml(p) {
     <div><h3>${ic('git')}Git</h3>${p.git ? `<div>${esc(unsaved(p).join(', ') || 'Everything is saved in git')}</div><div class="dim">${esc(p.remote || 'No online copy')}</div>${p.foreign ? `<p>${btn('mine', 'Add to my git accounts')}</p>` : ''}` : 'Not a git project'}</div>
     <div><h3>${ic('settings')}Settings and key files</h3>${p.secrets.length ? ul(few(p.secrets).map(esc)) : 'None found'}</div></div>`;
   const row = (icon, title, text, button) => `<div class="arow"><div>${ic(icon, 'lead')}<div><b>${title}</b><div class="dim">${text}</div></div></div>${button}</div>`;
+  const editor = !gone && S.editors?.find(e => e.id === S.settings.editor)?.name, why = noDelete(p);
   const rows = [
+    editor ? row('code', `Open the project in ${esc(editor)}`, 'You can pick another editor in Settings.', btn('openEditor', `Open in ${esc(editor)}`, '', 'code')) : '',
     row('open', 'Open the folder in Explorer', 'Look at the files before you free any space.', btn('openProject', 'Show in Explorer', '', 'external')),
     /^github\.com\//i.test(p.remote) && !gone ? row('github', 'View the repository on GitHub', esc(p.remote), btn('openRemote', 'View on GitHub', '', 'external')) : '',
     gone && p.place === 'github' ? row('github', 'View the archive on GitHub', `In ${esc(p.repo)}, under Releases`, btn('openArchive', 'View on GitHub', '', 'external')) : '',
     !b ? row('shield', p.blocked ? 'This project is blocked' : 'Block this project', 'A blocked project can’t be changed, archived or restored.', btn(p.blocked ? 'unblock' : 'block', p.blocked ? 'Unblock' : 'Block', '', 'lock')) : '',
     !gone && !b ? row('github', 'Upload to my GitHub', (p.work ? 'Turned off: this project is never uploaded. ' : 'Allowed when you archive to GitHub. ') + (p.linked ? `Its folder can’t be emptied, because it shares its git data with ${esc(p.linked)}.` : ''), btn('work', p.work ? 'Allow upload to my GitHub' : 'Never upload to my GitHub')) : '',
+    !b ? row('trash', 'Delete this project', esc(why || 'Removes the folder from this PC for good. You confirm by typing its name.'), btn('delete', 'Delete', 'del', 'trash', why ? 'aria-disabled="true"' : '')) : '',
   ].join('');
   return `${head}${about}${card}<div class="actions">${acts}</div>${progress}${note}${cols}<div class="rows">${rows}</div>`;
 }
@@ -332,7 +351,7 @@ function wireRepo(f, extra = () => true) {
 // The ways to free space. `why` explains an unavailable one, `best` marks the suggestion.
 function choices(p) {
   const all = p.code + airOf(p), linked = p.linked && `It shares git data with ${nameOf({ path: p.linked })}.`;
-  // Cleaning keeps the files and deleting is meant to lose them, so only the other ways wait for a commit.
+  // Cleaning keeps the files, so only the other ways wait for a commit.
   const dirty = p.dirty && tips.needsCommit;
   const list = [
     { op: 'git', label: 'Empty the folder, keep its git history', text: 'Switches the project to an empty branch. Restore switches it back, with no download.', frees: all - (p.history ?? 0),
@@ -341,9 +360,8 @@ function choices(p) {
       why: linked || (p.work && 'It is marked “No GitHub upload”.') || dirty },
     { op: 'local', label: 'Archive on this PC', text: 'Packs everything into one small file on this disk.', frees: airOf(p) + p.code * .4, about: true, why: linked || dirty },
     { op: 'clean', label: 'Remove rebuildable files only', text: 'Your code stays in the folder, ready to open.', frees: airOf(p), why: !p.air.length && 'There are none left.' },
-    { op: 'delete', label: 'Delete completely', text: 'Removes the whole project from this PC for good. No copy is made.', frees: all, why: linked },
   ];
-  const best = list.find(c => !c.why && c.op !== 'delete');
+  const best = list.find(c => !c.why);
   if (best) best.best = true;
   return list;
 }
@@ -383,12 +401,11 @@ function freeDialog(p, chosen) {
     <div data-gh>${repoFields()}
     ${leaked ? `<div class="warn ask"><b>A key file is already in the git history:</b> ${few(leaked).map(esc).join(', ')}. It would be uploaded with the history, so a public repo can’t be used.
       <label class="check"><input type="checkbox" name="okLeak"><span>Upload it anyway to a private repo</span></label></div>` : ''}</div>
-    ${p.dirty ? `<div class="warn ask"><b>Not in git yet: ${plural(p.dirty, 'uncommitted file')}.</b> Commit them to empty or archive this project. Removing rebuildable files and deleting work without a commit.
+    ${p.dirty ? `<div class="warn ask"><b>Not in git yet: ${plural(p.dirty, 'uncommitted file')}.</b> Commit them to empty or archive this project. Removing rebuildable files works without a commit.
       ${p.changes?.length ? `<details><summary>Show uncommitted files</summary><ul>${p.changes.map(c => `<li>${esc(c)}</li>`).join('')}${p.dirty > p.changes.length ? `<li>and ${p.dirty - p.changes.length} more</li>` : ''}</ul></details>` : ''}
       ${p.git ? '<button type="button" data-commit>Commit all changes</button>' : ''} <button type="button" data-check>Check again</button></div>` : ''}
-    <div data-effects></div>
-    <label class="field" data-delete hidden>To confirm, type the project name: <b>${esc(nameOf(p))}</b><input type="text" name="confirmDelete" autocomplete="off" spellcheck="false"></label>${foot('Free up space', 'clean')}`,
-    f => run(p.id, f.op.value, f.op.value === 'github' ? { repo: readRepo(f), makeDefault: f.makeDefault?.checked, okLeak: f.okLeak?.checked } : { confirmDelete: f.op.value === 'delete' ? f.confirmDelete.value.trim() : undefined }),
+    <div data-effects></div>${foot('Free up space', 'clean')}`,
+    f => run(p.id, f.op.value, f.op.value === 'github' ? { repo: readRepo(f), makeDefault: f.makeDefault?.checked, okLeak: f.okLeak?.checked } : {}),
     f => {
       const submit = f.querySelector('[type=submit]');
       wireRepo(f, r => !leaked || (!r.public && f.okLeak.checked));
@@ -397,9 +414,7 @@ function freeDialog(p, chosen) {
         f.querySelector('[data-gh]').hidden = c?.op !== 'github';
         f.querySelector('[data-effects]').innerHTML = c ? effects(p, c.op) : '';
         const label = submit.querySelector('span'); label.textContent = c ? `Free ${c.about ? 'about ' : ''}${mb(c.frees)}` : 'Choose an option';
-        const del = c?.op === 'delete'; f.querySelector('[data-delete]').hidden = !del; submit.classList.toggle('danger', del);
-        if (del) label.textContent = `Delete for good, free ${mb(c.frees)}`;
-        if (c?.op !== 'github') submit.disabled = !c || (del && f.confirmDelete.value.trim() !== nameOf(p));
+        if (c?.op !== 'github') submit.disabled = !c;
       };
       const commit = f.querySelector('[data-commit]');
       if (commit) commit.onclick = () => { $('#dlg').close(); commitDialog(p); };
@@ -409,13 +424,24 @@ function freeDialog(p, chosen) {
     });
 }
 
+function deleteDialog(p) {
+  dialog(`<h2 id="dlgTitle">${ic('trash')}Delete ${esc(nameOf(p))}</h2>${effects(p, 'delete')}
+    <p class="dim">Only want the space back? Cancel and free up space instead, which keeps a way to restore the project.</p>
+    <label class="field">To confirm, type the project name: <b>${esc(nameOf(p))}</b><input type="text" name="confirmDelete" autocomplete="off" spellcheck="false"></label>${foot(`Delete for good, free ${mb(p.code + airOf(p))}`, 'trash')}`,
+    f => run(p.id, 'delete', { confirmDelete: f.confirmDelete.value.trim() }),
+    f => {
+      const submit = f.querySelector('[type=submit]'), upd = () => { submit.disabled = f.confirmDelete.value.trim() !== nameOf(p); };
+      submit.classList.add('danger'); f.addEventListener('input', upd); upd();
+    });
+}
+
 // Same choices for several projects. Lists exactly what happens to each one before anything starts.
 function manyDialog(ps) {
   const names = { git: 'empty the folder, keep its git history', github: 'archive to GitHub', local: 'archive on this PC', clean: 'remove rebuildable files' };
   const plan = way => ps.map(p => {
     const c = way === 'best' ? choices(p).find(x => x.best) : choices(p).find(x => x.op === way);
     const why = way === 'best' && ownChoice(p) ? (p.work ? 'It is never uploaded to your GitHub, so choose for it yourself.' : 'It has no git, so choose for it yourself.')
-      // With uncommitted files or shared git data, and nothing to remove, only deleting is left.
+      // With uncommitted files or shared git data, and nothing to remove, there is no way at all.
       : !c ? (p.dirty ? tips.needsCommit : 'No way to free space keeps it restorable.')
       : c.op === 'github' && p.leaked ? 'It has a key file in its git history. Archive it on its own.' : c.why;
     return { p, c, why };
@@ -475,6 +501,8 @@ const gitAccount = x => x.replace(/^\w+:\/\//, '').replace(/^[^@/]*@/, '').repla
 function settingsDialog() {
   const s = S.settings;
   dialog(`<h2 id="dlgTitle">${ic('settings')}Settings</h2>
+    ${S.editors?.length ? `<label class="field">Open projects in<select name="editor">${S.editors.map(e => `<option value="${e.id}" ${e.id === s.editor ? 'selected' : ''}>${esc(e.name)}${e.id === 'vscode' ? ' (suggested)' : ''}</option>`).join('')}</select></label>
+    <p class="dim">Editors found on this PC.</p>` : '<p class="dim">No editor, such as VS Code, was found on this PC.</p>'}
     <label class="field">Default GitHub repo for archives<select name="repo"><option value="">Ask next time I archive</option>${S.repos.filter(r => !r.public || r.name === s.repo).map(r => `<option ${r.name === s.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
     <p class="dim">Repos from your GitHub account${S.user ? `, ${esc(S.user)}` : ''}. Public repos can be chosen only when you free up space, where the warning is shown.</p>
     <label class="field">Local store folder<input type="text" name="store" required value="${esc(s.store)}"></label>
@@ -484,7 +512,7 @@ function settingsDialog() {
     <p class="dim">Any host works, for example <code>dev.azure.com/my-company</code>. Projects from other gits start blocked until you unblock them.</p>
     <label class="field">Folders never uploaded to my GitHub, one per line<textarea name="work" rows="3">${esc(s.workPaths.join('\n'))}</textarea></label>
     <p class="dim">For company or client code. Projects here with no online git also start blocked.</p>${foot('Save settings')}`,
-    async f => { await api.saveSettings({ repo: f.repo.value || null, store: f.store.value.trim(), workPaths: lines(f.work), myGits: lines(f.mine).map(gitAccount) }); await refresh(); say('Settings saved'); },
+    async f => { await api.saveSettings({ editor: f.editor?.value, repo: f.repo.value || null, store: f.store.value.trim(), workPaths: lines(f.work), myGits: lines(f.mine).map(gitAccount) }); await refresh(); say('Settings saved'); },
     f => { f.querySelector('[data-open]').onclick = async () => { f.querySelector('[data-msg]').textContent = await api.openStore() || ''; }; });
 }
 function addDialog() {
@@ -495,7 +523,7 @@ function addDialog() {
 
 const say = t => { $('#live').textContent = t; };
 // One project at a time: archiving is heavy on the disk. A waiting job can still be cancelled.
-const opNames = { clean: 'Remove rebuildable files', git: 'Empty folder, keep git history', github: 'Archive to GitHub', local: 'Archive on this PC', delete: 'Delete completely', load: 'Restore', rebuild: 'Rebuild packages', commit: 'Commit' };
+const opNames = { clean: 'Remove rebuildable files', git: 'Empty folder, keep git history', github: 'Archive to GitHub', local: 'Archive on this PC', delete: 'Delete', load: 'Restore', rebuild: 'Rebuild packages', commit: 'Commit' };
 const active = j => j.status === 'waiting' || j.status === 'running';
 let queue = Promise.resolve();
 function run(id, op, opts) {
@@ -629,6 +657,8 @@ document.addEventListener('click', guard(async e => {
   if (act === 'free') { b.disabled = true; b.textContent = 'Checking…'; try { await readAgain(p.id); } finally { $('#detail').painted = null; render(); } const now = S.projects.find(x => x.id === p.id); if (now) freeDialog(now); }
   if (act === 'commit') { b.disabled = true; try { await readAgain(p.id); } finally { $('#detail').painted = null; render(); } const now = S.projects.find(x => x.id === p.id); if (now?.dirty) commitDialog(now); }
   if (act === 'load') run(p.id, 'load', {});
+  if (act === 'delete' && b.getAttribute('aria-disabled') !== 'true') { try { await readAgain(p.id); } finally { $('#detail').painted = null; render(); } const now = S.projects.find(x => x.id === p.id); if (now && !noDelete(now)) deleteDialog(now); }
+  if (act === 'openEditor') { const m = await api.openEditor(p.id); if (m) notes.set(p.id, { text: m }), render(); }
   if (act === 'block' || act === 'unblock') {
     const at = shownIds.indexOf(p.id), y = scrollY;
     await api.setLock(p.id, act === 'block' ? 'blocked' : 'open'); await refresh(); scrollTo(0, y);
@@ -642,8 +672,8 @@ document.addEventListener('click', guard(async e => {
   if (act === 'dismiss') { notes.delete(p.id); render(); }
   if (act === 'retry') { const [op, o] = notes.get(p.id).retry; run(p.id, op, o); }
   if (act === 'copy') { try { await navigator.clipboard.writeText(notes.get(p.id).cmd); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy it'; } }
-  if (act === 'showStale') { $('#age').value = '6'; $('#git').value = ''; filter = 'all'; $('#search').value = ''; $('#owner').value = ''; $('#sort').value = 'old'; $('#fgrid').hidden = false; resort(); render(); $('#age').focus(); }
-  if (act === 'resetFilters') { $('#age').value = $('#owner').value = $('#search').value = ''; $('#git').value = ''; filter = 'all'; render(); $('#search').focus(); }
+  if (act === 'showStale') { $('#age').value = '6'; $('#git').value = $('#air').value = ''; filter = 'all'; $('#search').value = ''; $('#owner').value = ''; $('#sort').value = 'old'; $('#fgrid').hidden = false; resort(); render(); $('#age').focus(); }
+  if (act === 'resetFilters') { $('#age').value = $('#owner').value = $('#search').value = ''; $('#git').value = $('#air').value = ''; filter = 'all'; render(); $('#search').focus(); }
   if (act === 'rebuild') run(p.id, 'rebuild', {});
   if (act === 'stop') { b.disabled = true; await api.stop(p.id); }
   if (act === 'manyRebuild') runMany(picked().rebuild.map(x => [x.id, 'rebuild', {}]));
@@ -681,7 +711,7 @@ document.addEventListener('change', e => {
 $('#prog').addEventListener('close', () => { progressSeen = true; });
 $('#dlg').addEventListener('close', () => { if (progressOwed && !$('#dlg').open) showProgress(); });
 $('#search').oninput = render; $('#sort').onchange = () => { resort(); render(); };
-$('#age').onchange = $('#owner').onchange = $('#git').onchange = render;
+$('#age').onchange = $('#owner').onchange = $('#git').onchange = $('#air').onchange = render;
 setInterval(() => { if (S?.root) $('#scanned').textContent = scannedText(); }, 30000);
 const showZoom = z => { $('#zoom').hidden = false; $('#zoomLabel').textContent = Math.round(z * 100) + '%'; };
 if (api.zoom) { window.addEventListener('zoom', e => showZoom(e.detail)); guard(async () => showZoom(await api.zoom('get')))(); }

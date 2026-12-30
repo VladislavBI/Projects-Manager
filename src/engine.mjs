@@ -9,6 +9,7 @@ import { buildOwnGit, comeBack, describeFrom, forgetSpare, leave, mayReturn, pla
 import { commitAll } from './commit.mjs';
 import { commandsFor, describe, runCommand } from './rebuild.mjs';
 import { GitHub } from './github.mjs';
+import { findEditors } from './editors.mjs';
 
 const COMMIT_FIRST = 'Commit your changes first. Nothing was removed.';
 const STEPS = {
@@ -25,14 +26,14 @@ const IN_USE = 'A program has a file open in this folder. Close it and try again
 const today = () => new Date().toISOString().slice(0, 10);
 
 export class Engine {
-  constructor({ settingsFile, github = new GitHub(), skip = [], fault = () => {}, patience, keepsUncommitted = false }) {
+  constructor({ settingsFile, github = new GitHub(), skip = [], fault = () => {}, patience, keepsUncommitted = false, editors = findEditors }) {
     // keepsUncommitted is for tests only: it lets them check that the copy code keeps even a messy folder exactly.
-    Object.assign(this, { settingsFile, github, skip, fault, patience, keepsUncommitted, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0, pending: new Set(), queue: [] });
+    Object.assign(this, { settingsFile, github, skip, fault, patience, keepsUncommitted, findEditors: editors, scan: new Map(), jobs: new Map(), chain: Promise.resolve(), repos: [], running: 0, pending: new Set(), queue: [] });
   }
 
   // ---- settings and registry ----
   async open() {
-    this.settings = { root: null, stores: {}, repo: null, myGits: null, workPaths: [], added: [], ...await readJson(this.settingsFile, {}) };
+    this.settings = { root: null, stores: {}, repo: null, myGits: null, workPaths: [], added: [], editor: null, ...await readJson(this.settingsFile, {}) };
     // A folder that is gone (moved, or on an unplugged drive) is asked for again, never created anew. The saved setting stays.
     if (this.settings.root && !await fs.stat(this.settings.root).then(s => s.isDirectory(), () => false)) { this.missingRoot = this.settings.root; this.settings.root = null; }
     if (this.settings.root) await this.useRoot();
@@ -71,9 +72,17 @@ export class Engine {
     await this.load();
   }
 
+  /** The editor projects are opened in: the chosen one, or else the first found. */
+  pickEditor(found) { return found.find(e => e.id === this.settings.editor) ?? found[0]; }
+  editor() {
+    const e = this.pickEditor(this.findEditors());
+    if (!e) throw new UserError('No editor was found on this PC.');
+    return e;
+  }
+
   // ---- what the page sees ----
   async getState() {
-    if (!this.root) return { root: null, missingRoot: this.missingRoot, projects: [], repos: [], settings: this.settings };
+    if (!this.root) return { root: null, missingRoot: this.missingRoot, projects: [], repos: [], editors: [], settings: this.settings };
     if (!this.running) await this.load();
     await (this.scanning ??= this.rescan());
     // Restored by a script while the window was open
@@ -95,8 +104,8 @@ export class Engine {
   }
   build() {
     const ids = new Set([...this.scan.keys(), ...this.pending, ...Object.keys(this.reg.projects).filter(id => this.reg.projects[id].entry)]);
-    const { myGits, workPaths } = this.settings, repo = this.defaultRepo;
-    return { root: this.root, pending: this.pending.size, user: this.github.user, githubError: this.githubError, warning: this.warning, repos: this.repos, settings: { repo, myGits: myGits ?? [], workPaths, store: this.store }, projects: [...ids].map(id => this.view(id)).filter(Boolean) };
+    const { myGits, workPaths } = this.settings, repo = this.defaultRepo, editors = this.findEditors();
+    return { root: this.root, pending: this.pending.size, user: this.github.user, githubError: this.githubError, warning: this.warning, repos: this.repos, editors: editors.map(({ id, name }) => ({ id, name })), settings: { repo, myGits: myGits ?? [], workPaths, store: this.store, editor: this.pickEditor(editors)?.id ?? null }, projects: [...ids].map(id => this.view(id)).filter(Boolean) };
   }
   view(id) {
     const r = this.reg.projects[id] ?? {}, i = r.entry?.info ?? this.scan.get(id);
@@ -171,6 +180,10 @@ export class Engine {
       if (this.reg.history.length || Object.values(this.reg.projects).some(r => r.entry)) throw new UserError('The local store already holds archives, so its folder can’t be changed.');
       if ([...this.scan.keys()].some(id => isInside(s.store, native(this.root, id)))) throw new UserError('The local store can’t be inside a project.');
       this.settings.stores[this.root] = path.resolve(s.store); await this.save();
+    }
+    if (s.editor) {
+      if (!this.findEditors().some(e => e.id === s.editor)) throw new UserError('This editor was not found on this PC.');
+      this.settings.editor = s.editor;
     }
     if ('workPaths' in s) this.settings.workPaths = s.workPaths;
     if ('repo' in s && (s.repo || null) !== this.defaultRepo) await this.locked(async () => { this.reg.repo = s.repo || null; await this.save(); });

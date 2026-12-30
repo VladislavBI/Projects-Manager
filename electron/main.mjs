@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), base = path.dirname(here);
@@ -32,12 +33,23 @@ function startHost() {
 }
 const ask = (method, args) => new Promise(resolve => { if (dead) return resolve(dead); const id = ++next; waiting.set(id, resolve); host.postMessage({ id, method, args }); });
 
+/** Starts the editor on its own, without a shell, so it stays open when this program closes. */
+function startEditor({ exe, dir, name }) {
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; // editors built on Electron would start as Node
+  return new Promise(resolve => {
+    const child = spawn(exe, [dir], { detached: true, stdio: 'ignore', env });
+    child.once('error', e => resolve({ ok: false, message: `${name} could not be started: ${e.message}` }));
+    child.once('spawn', () => { child.unref(); resolve({ ok: true }); });
+  });
+}
+
 const fromPage = new Set(['getState', 'snapshot', 'prioritize', 'rescan', 'check', 'addFolder', 'saveSettings', 'setWork', 'setLock', 'stop', 'run']);
 ipcMain.handle('call', async (e, method, args) => {
   if (e.sender !== win?.webContents || !Array.isArray(args)) return { ok: false, message: 'Not allowed.' };
   if (method === 'zoom') return { ok: true, value: args[0] === 'in' ? setZoom(zoom + 0.1) : args[0] === 'out' ? setZoom(zoom - 0.1) : args[0] === 'reset' ? setZoom(ZOOM) : zoom };
   if (method === 'openStore') { const r = await ask('storePath', []); if (r.ok) await shell.openPath(r.value); return r.ok ? { ok: true } : r; }
   if (method === 'openProject') { const r = await ask('folder', [args[0]]); return r.ok ? { ok: true, value: await shell.openPath(r.value) } : r; }
+  if (method === 'openEditor') { const r = await ask('editorFor', [args[0]]); return r.ok ? startEditor(r.value) : r; }
   if (method === 'openRemote') { const r = await ask('remote', [args[0]]); if (!r.ok) return r; if (!/^github\.com\/[\w.-]+\/[\w.-]+$/i.test(r.value)) return { ok: true, value: 'This project has no GitHub page.' }; await shell.openExternal('https://' + r.value); return { ok: true }; }
   if (method === 'openArchive' || method === 'openRepo') { const r = await ask(method === 'openRepo' ? 'repoUrl' : 'archiveUrl', [args[0]]); if (!r.ok) return r; if (!r.value.startsWith('https://github.com/')) return { ok: false, message: 'Not allowed.' }; await shell.openExternal(r.value); return { ok: true }; }
   if (method === 'changeRoot') {
